@@ -34,6 +34,35 @@
   .pill .gem { color: #7fe7ff; text-shadow: 0 0 8px rgba(110,230,255,.95); }
   .pill .heart { color: #ff8fa3; }
   #hud-zone { font-size: 13px; font-weight: 600; opacity: .95; padding-top: 8px; }
+  /* The timer is deliberately big: every zone is a 2-4 minute run. */
+  #hud-time {
+    font-size: 24px; font-variant-numeric: tabular-nums; letter-spacing: .04em;
+    padding: 5px 18px 7px; color: #fff;
+    background: linear-gradient(180deg, rgba(150, 70, 10, .82), rgba(90, 38, 6, .82));
+    border-color: rgba(255, 205, 140, .85);
+  }
+  #hud-time .tlabel { font-size: 11px; font-weight: 800; letter-spacing: .18em; color: #ffd9a8; vertical-align: 3px; }
+  /* Route + progress strip under the HUD */
+  #progress-wrap {
+    position: absolute; top: calc(60px + env(safe-area-inset-top, 0px)); left: 50%;
+    transform: translateX(-50%); z-index: 5; width: min(540px, 86vw);
+    display: flex; align-items: center; gap: 9px; pointer-events: none;
+  }
+  #progress-track {
+    flex: 1; height: 10px; border-radius: 999px; overflow: hidden;
+    background: rgba(6, 28, 48, .62); border: 1.5px solid rgba(160, 225, 255, .45);
+  }
+  #progress-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #39d0c4, #7fe7ff 55%, #ffd166);
+    border-radius: 999px; transition: width .3s linear;
+  }
+  #route-label {
+    font-size: 12px; font-weight: 800; letter-spacing: .12em; white-space: nowrap;
+    background: rgba(6, 28, 48, .66); border: 1.5px solid rgba(160, 225, 255, .45);
+    border-radius: 999px; padding: 3px 11px;
+  }
+  #progress-pct { font-size: 12.5px; font-weight: 800; min-width: 38px; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
   #hud-spacer { flex: 1; }
   .icon-btn {
     pointer-events: auto; width: 44px; height: 44px; min-height: 44px; border-radius: 50%;
@@ -42,14 +71,14 @@
   }
   .icon-btn:active { background: rgba(38, 96, 140, .8); }
   #toast {
-    position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 6;
+    position: absolute; top: 98px; left: 50%; transform: translateX(-50%); z-index: 6;
     background: rgba(6, 28, 48, .78); border: 1.5px solid rgba(127, 231, 255, .5);
     border-radius: 999px; padding: 8px 18px; font-weight: 700; font-size: 15px;
     opacity: 0; transition: opacity .25s; pointer-events: none; white-space: nowrap;
   }
   #toast.show { opacity: 1; }
   #rotate-hint {
-    position: absolute; top: 112px; left: 50%; transform: translateX(-50%); z-index: 6;
+    position: absolute; top: 146px; left: 50%; transform: translateX(-50%); z-index: 6;
     background: rgba(6, 28, 48, .7); border-radius: 999px; padding: 6px 14px;
     font-size: 13px; font-weight: 600; display: none; pointer-events: none; white-space: nowrap;
   }
@@ -180,11 +209,16 @@
   <div id="hud" class="hidden">
     <div class="pill"><span class="gem">&#9670;</span> <span id="hud-crystals">0</span></div>
     <div class="pill"><span class="heart">&#10084;</span> <span id="hud-lives">3</span></div>
-    <div class="pill" id="hud-time">0:00.0</div>
+    <div class="pill" id="hud-time"><span class="tlabel">TIME&nbsp;</span><span id="hud-time-value">0:00.0</span></div>
     <div class="pill" id="hud-zone">Ice Shelf</div>
     <div id="hud-spacer"></div>
     <button class="icon-btn" id="btn-mute" aria-label="Sound on or off">&#128266;</button>
     <button class="icon-btn" id="btn-pause" aria-label="Pause">&#10073;&#10073;</button>
+  </div>
+  <div id="progress-wrap" class="hidden">
+    <div id="route-label">MID ROUTE</div>
+    <div id="progress-track"><div id="progress-fill"></div></div>
+    <div id="progress-pct">0%</div>
   </div>
   <div id="toast"></div>
   <div id="rotate-hint">Turn your phone sideways for the best view</div>
@@ -211,7 +245,10 @@
         <b>Run:</b> hold the arrow buttons &nbsp; <b>Jump:</b> tap JUMP (hold for higher)<br>
         <b>Belly-slide:</b> tap SLIDE while running — brilliant downhill<br>
         <b>Charge-dash:</b> hold SLIDE when stopped, tap JUMP to charge, let go of SLIDE to launch<br>
-        Collect snow crystals. If you are hit you will drop them — grab them back quickly!
+        Every zone has <b>three routes</b> — high, middle and low — and takes
+        <b>2 to 4 minutes</b> to finish. Follow the wooden signs: bounce pads climb
+        to a higher route, gaps drop you to a lower one. Falling usually just
+        changes your route. Watch for secret alcoves and crystal caches!
       </div>
       <button class="big-btn" id="btn-play">Tap to play</button>
       <p class="keys-note">Keyboard: arrow keys or A/D to run, Space to jump, Down or S to slide, P to pause.</p>
@@ -222,7 +259,7 @@
   <div class="screen hidden" id="screen-zones">
     <div class="panel">
       <h2 class="screen-title">Choose a zone</h2>
-      <p class="screen-sub">Finish a zone to unlock the next one.</p>
+      <p class="screen-sub">Three long zones, three routes through each. Finish a zone to unlock the next one.</p>
       <div class="zone-grid" id="zone-grid"></div>
       <button class="ghost-btn" id="btn-zones-back">Back</button>
     </div>
@@ -233,6 +270,12 @@
     <div class="panel">
       <h2 class="screen-title">Paused</h2>
       <p class="screen-sub" id="pause-zone-name">Ice Shelf</p>
+      <div class="stat-row">
+        <div class="stat"><div class="v" id="pause-time">0:00.0</div><div class="k">Time</div></div>
+        <div class="stat"><div class="v" id="pause-progress">0%</div><div class="k">To beacon</div></div>
+        <div class="stat"><div class="v" id="pause-route">Mid</div><div class="k">Route</div></div>
+        <div class="stat"><div class="v" id="pause-crystals">0</div><div class="k">Crystals</div></div>
+      </div>
       <button class="big-btn" id="btn-resume">Carry on</button><br>
       <button class="ghost-btn" id="btn-restart">Restart zone</button>
       <button class="ghost-btn" id="btn-quit-zones">Zone select</button>
@@ -247,8 +290,10 @@
       <div class="stat-row">
         <div class="stat"><div class="v" id="complete-time">0:00.0</div><div class="k">Time</div></div>
         <div class="stat"><div class="v" id="complete-crystals">0</div><div class="k">Crystals</div></div>
+        <div class="stat"><div class="v" id="complete-percent">0%</div><div class="k">Collected</div></div>
         <div class="stat"><div class="v" id="complete-best">—</div><div class="k">Best time</div></div>
       </div>
+      <p class="screen-sub" id="complete-route-note">Try another route next time — each one hides different crystals.</p>
       <button class="big-btn" id="btn-next">Next zone</button><br>
       <button class="ghost-btn" id="btn-replay">Play again</button>
       <button class="ghost-btn" id="btn-complete-zones">Zone select</button>
@@ -305,24 +350,24 @@
 /* ================= 1. PHYSICS CONSTANTS =================
    Tweak these to change how the game feels. They all live here. */
 const PHYS = {
-  ACCEL:        0.14,   // ground acceleration when holding a direction
-  DECEL:        0.38,   // braking force when holding the opposite direction
-  FRICTION:     0.11,   // ground friction when no direction is held
-  TOP_SPEED:    10.5,   // fastest Pebble can run under his own power
-  MAX_SPEED:    17.0,   // absolute cap (slopes, boost pads, charge-dash)
-  SLOPE_FACTOR: 0.22,   // gravity along a slope: speeds you up downhill, slows you uphill
-  SLIDE_FRICTION: 0.022,// belly-slide friction — much lower, so slides keep their speed
-  SLIDE_SLOPE:  0.34,   // slope pull while sliding (stronger, so downhill slides fly)
-  AIR_ACCEL:    0.20,   // steering force in the air
+  ACCEL:        0.12,   // ground acceleration when holding a direction
+  DECEL:        0.36,   // braking force when holding the opposite direction
+  FRICTION:     0.10,   // ground friction when no direction is held
+  TOP_SPEED:    8.2,    // fastest Pebble can run under his own power (~490 px/sec)
+  MAX_SPEED:    13.0,   // absolute cap (slopes, boost pads, charge-dash)
+  SLOPE_FACTOR: 0.13,   // gravity along a slope: speeds you up downhill, slows you uphill
+  SLIDE_FRICTION: 0.020,// belly-slide friction — much lower, so slides keep their speed
+  SLIDE_SLOPE:  0.23,   // slope pull while sliding (stronger, so downhill slides fly)
+  AIR_ACCEL:    0.18,   // steering force in the air
   AIR_DRAG:     0.012,  // gentle air resistance above top speed
   GRAVITY:      0.55,   // downward pull in the air
-  JUMP_POWER:   13.0,   // jump strength (height is roughly power^2 / (2 x gravity))
+  JUMP_POWER:   12.8,   // jump strength (height is roughly power^2 / (2 x gravity))
   JUMP_CUT:     5.0,    // releasing jump early caps upward speed at this (short hop)
-  LOOP_GRAVITY: 0.20,   // gravity felt while running round a loop (kept gentle so loops feel great)
-  LOOP_MIN_SPEED: 6.5,  // slowest entry speed that still gets round the loop
-  BOOST_SPEED:  14.5,   // speed a boost pad sets you to
-  CHARGE_BASE:  9.5,    // charge-dash launch speed with no extra taps
-  CHARGE_PER_TAP: 1.5,  // extra launch speed per jump tap while charging
+  LOOP_GRAVITY: 0.14,   // gravity felt while running round a loop (kept gentle so loops feel great)
+  LOOP_MIN_SPEED: 5.5,  // slowest entry speed that still gets round the loop
+  BOOST_SPEED:  10.8,   // speed a boost pad sets you to
+  CHARGE_BASE:  8.0,    // charge-dash launch speed with no extra taps
+  CHARGE_PER_TAP: 1.2,  // extra launch speed per jump tap while charging
   CHARGE_MAX:   6,      // maximum charge taps
   COYOTE_FRAMES: 6,     // grace period to still jump just after running off an edge
   BUFFER_FRAMES: 6,     // how early a jump press is remembered before landing
@@ -476,124 +521,128 @@ const Input = {
 };
 
 /* ================= 4. LEVELS + TERRAIN =================
+   Every zone is a long, three-route level:
+
+     HIGH route  (y ~ 175)  bridges, platform hops, loops, crystal caches.
+                            Fast and rich, but a fall drops you a route.
+     MID route   (y ~ 525)  the main path: hills, bridges, enemies, spikes.
+     LOW route   (y ~ 875)  tunnels / river / gullies. Safer and steadier,
+                            with currents, boost straights and its own hazards.
+
+   Routes split and rejoin in every 4,000px section: bounce pads and
+   spring chains climb a route, signed gaps drop a route, and falling
+   from a high route lands on the route below instead of killing you.
+   Only a few clearly signed pits are genuine death pits.
+
+   A zone is 76,000px long. At Pebble's top running speed (8.2px per
+   update = ~490px/sec) even a clean, fast run takes well over two
+   minutes; a first run exploring the routes takes roughly 3-4 minutes.
+   The timer and progress bar in the HUD let you check that as you play.
+
    Terrain is a smooth path sampled from control points. Pebble runs
    along the path itself (arc-length position + segment angle), which
    is what lets him follow slopes, curves and full loops and tilt to
-   match the ground. Loops are inserted into the path as circles.
-   Entity specs use x positions; heights are worked out from the
-   terrain, so levels stay easy to tweak. `dy` = height above ground. */
+   match the ground. Loops are spliced into a route path as circles.
+
+   Levels are built by a seeded generator from section templates
+   (hills, bridges, spring towers, gauntlets, chutes, crossings,
+   gimmick sections, climbs, crumbling platforms, speed straights),
+   rotated and re-tiered per zone so the three zones play differently
+   while every route stays completable by construction:
+     - jumpable gaps are at most ~300px (a full-speed jump covers ~360px)
+     - wider gaps always have platforms, a bridge or a moving platform
+     - every climb has a bounce pad plus a halfway platform and spring
+     - checkpoints sit at the start of every section on every route
+   Entity positions are absolute; heights come from the route surface
+   at build time, so the generator only has to think in (route, x). */
+const TIER_Y = [175, 525, 875];                 // high, mid, low route heights
+const TIER_NAMES = ["High", "Mid", "Low"];
+const SECTION_W = 4000, SECTIONS = 19;          // 19 sections x 4,000px = 76,000px
+
 const ZONE_DEFS = [
   {
-    name: "Ice Shelf", desc: "Slippery slopes, a full loop and cracking ice.",
-    length: 6800, goalX: 6520, loops: [3600],
-    points: [[0,440],[420,440],[760,392],[1120,448],[1480,478],[1820,402],[2140,332],[2480,398],[2820,452],[3160,438],[3380,438],[3820,438],[4140,372],[4480,318],[4820,410],[5120,462],[5350,440],[5620,440],[5960,392],[6280,438],[6800,438]],
-    gaps: [{ x1: 5350, x2: 5620, floorY: 578 }],
-    bridges: [{ x: 5320, w: 330 }],
-    platforms: [{ x: 1360, dy: -150, w: 180 }, { x: 4400, dy: -145, w: 180 }, { x: 5880, dy: -150, w: 180 }],
-    springs: [{ x: 1470, dir: 0 }, { x: 4860, dir: 1 }, { x: 4490, dir: 0 }],
-    boosts: [{ x: 3200, dir: 1 }, { x: 5780, dir: 1 }],
-    spikes: [{ x: 1240, w: 76 }, { x: 5020, w: 76 }, { x: 6100, w: 76 }],
-    enemies: [{ x: 1000, range: 120 }, { x: 2620, range: 130 }, { x: 4700, range: 110 }, { x: 6180, range: 120 }],
-    checkpoints: [2350, 4550],
-    currents: [], winds: [],
-    crystals: [
-      { x: 620, dy: -56, n: 5, dx: 44 }, { x: 820, dy: -90, n: 5, dx: 44, arc: 26 },
-      { x: 1385, dy: -196, n: 4, dx: 44 }, { x: 1900, dy: -80, n: 5, dx: 44, arc: 30 },
-      { x: 2240, dy: -70, n: 5, dx: 44 }, { x: 2920, dy: -64, n: 6, dx: 44 },
-      { loop: 0 }, { x: 4425, dy: -191, n: 4, dx: 44 },
-      { x: 4920, dy: -150, n: 5, dx: 46, arc: 34 }, { x: 5380, dy: -84, n: 6, dx: 46 },
-      { x: 5905, dy: -196, n: 4, dx: 44 }, { x: 6300, dy: -64, n: 5, dx: 44 },
-    ],
+    name: "Ice Shelf",
+    desc: "High ice bridges and loop chains, a cracking-ice middle route, and a frozen-lake tunnel below. Three routes, about 3 minutes, longer if you explore.",
+    length: 76000, goalX: 74200, seed: 1103, gimmick: "crack",
+    routeNames: ["Ice bridges", "The shelf", "Lake tunnel"],
     palette: { skyTop: "#1758b8", skyMid: "#35a3e0", skyBot: "#ffd9a3", far: "#a5dcf5", mid: "#5fb2dd",
                ground: "#eaf7ff", groundDeep: "#4f96c4", edge: "#ffffff", accent: "#ffb37a", aurora: 0.55, cave: false, night: false },
   },
   {
-    name: "Crystal Caves", desc: "Glowing crystals, water currents and bounce pads.",
-    length: 7200, goalX: 6920, loops: [3125],
-    points: [[0,450],[450,450],[800,502],[1150,430],[1500,358],[1850,432],[2200,492],[2550,432],[2900,432],[3350,432],[3700,360],[4050,300],[4400,402],[4750,472],[5100,422],[5250,422],[5530,422],[5900,350],[6250,432],[6600,382],[7200,432]],
-    gaps: [{ x1: 5250, x2: 5530, floorY: 585 }],
-    bridges: [],
-    platforms: [{ x: 1580, dy: -165, w: 190 }, { x: 3950, dy: -150, w: 180 }, { x: 5800, dy: -155, w: 190 }, { x: 6320, dy: -240, w: 190 }],
-    springs: [{ x: 4860, dir: 1 }],
-    bouncePads: [{ x: 1660, power: 18.5 }, { x: 5160, power: 18.5 }, { x: 5880, power: 18.5 }],
-    boosts: [{ x: 2720, dir: 1 }, { x: 5020, dir: 1 }],
-    spikes: [{ x: 1080, w: 76 }, { x: 4180, w: 76 }, { x: 6120, w: 76 }],
-    enemies: [{ x: 950, range: 110 }, { x: 2320, range: 150 }, { x: 4250, range: 120 }, { x: 6000, range: 110 }, { x: 6680, range: 120 }],
-    checkpoints: [2450, 4680],
-    currents: [
-      { x1: 2020, x2: 2520, fx: 0.10, fy: 0, h: 120, label: "current" },
-      { x1: 4520, x2: 5020, fx: 0.13, fy: 0, h: 120, label: "current" },
-      { x1: 6300, x2: 6500, fx: 0, fy: -0.95, h: 330, label: "upcurrent" },
-    ],
-    winds: [],
-    crystals: [
-      { x: 600, dy: -56, n: 5, dx: 44 }, { x: 1605, dy: -211, n: 4, dx: 44 },
-      { x: 2050, dy: -70, n: 7, dx: 46 }, { loop: 0 },
-      { x: 3975, dy: -196, n: 4, dx: 44 }, { x: 4550, dy: -76, n: 7, dx: 46 },
-      { x: 5220, dy: -170, n: 6, dx: 46, arc: 40 }, { x: 5825, dy: -201, n: 4, dx: 44 },
-      { x: 6345, dy: -286, n: 4, dx: 44 }, { x: 6650, dy: -70, n: 5, dx: 44, arc: 26 },
-    ],
+    name: "Crystal Caves",
+    desc: "Glowing crystal ledges above, mine paths in the middle, and an underground river with currents below. Three routes, about 3 minutes, longer if you explore.",
+    length: 76000, goalX: 74200, seed: 2707, gimmick: "current",
+    routeNames: ["Crystal ledges", "Mine paths", "The river"],
     palette: { skyTop: "#120a38", skyMid: "#1e2c66", skyBot: "#0f6472", far: "#1e3868", mid: "#2a5a82",
                ground: "#4a86ad", groundDeep: "#1a3d63", edge: "#aef1ff", accent: "#c792ff", aurora: 0, cave: true, night: true },
   },
   {
-    name: "Aurora Summit", desc: "Night climbs, wind updrafts and steep drops.",
-    length: 7400, goalX: 7120, loops: [3675],
-    points: [[0,460],[450,460],[800,392],[1150,302],[1500,382],[1850,472],[2200,402],[2550,312],[2900,392],[3250,442],[3450,442],[3900,442],[4250,352],[4600,262],[4950,352],[5100,362],[5380,362],[5750,302],[6100,402],[6450,332],[6800,432],[7400,432]],
-    gaps: [{ x1: 5100, x2: 5380, floorY: 592 }],
-    bridges: [],
-    platforms: [{ x: 1560, dy: -240, w: 190 }, { x: 4480, dy: -150, w: 180 }, { x: 5980, dy: -155, w: 190 }],
-    springs: [{ x: 1960, dir: 1 }, { x: 6180, dir: 0 }],
-    boosts: [{ x: 3280, dir: 1 }, { x: 5560, dir: 1 }],
-    spikes: [{ x: 1320, w: 76 }, { x: 4780, w: 76 }, { x: 6580, w: 76 }],
-    enemies: [{ x: 980, range: 110 }, { x: 2380, range: 120 }, { x: 4400, range: 110 }, { x: 5900, range: 120 }, { x: 6720, range: 110 }],
-    checkpoints: [2420, 4820],
-    currents: [],
-    winds: [
-      { x1: 1560, x2: 1760, fx: 0, fy: -0.95, h: 330, label: "updraft" },
-      { x1: 5060, x2: 5420, fx: 0.03, fy: -1.0, h: 360, label: "updraft" },
-      { x1: 5820, x2: 6500, fx: 0.075, fy: 0, h: 170, label: "tailwind" },
-    ],
-    crystals: [
-      { x: 600, dy: -56, n: 5, dx: 44 }, { x: 900, dy: -96, n: 5, dx: 44, arc: 28 },
-      { x: 1585, dy: -286, n: 4, dx: 44 }, { x: 2280, dy: -84, n: 5, dx: 44, arc: 30 },
-      { loop: 0 }, { x: 4505, dy: -196, n: 4, dx: 44 },
-      { x: 5120, dy: -190, n: 6, dx: 46, arc: 36 }, { x: 6005, dy: -201, n: 4, dx: 44 },
-      { x: 6400, dy: -110, n: 6, dx: 46, arc: 30 }, { x: 6850, dy: -64, n: 5, dx: 44 },
-    ],
+    name: "Aurora Summit",
+    desc: "An exposed windy ridge above, sheltered cliff-face paths in the middle, and deep snow gullies below. Three routes, about 3 minutes, longer if you explore.",
+    length: 76000, goalX: 74200, seed: 4099, gimmick: "wind",
+    routeNames: ["Windy ridge", "Cliff paths", "Snow gullies"],
     palette: { skyTop: "#060a33", skyMid: "#232a73", skyBot: "#7a4a9e", far: "#364c88", mid: "#5d7fa8",
                ground: "#eef7ff", groundDeep: "#5d84b5", edge: "#ffffff", accent: "#7dffc4", aurora: 1.15, cave: false, night: true },
   },
 ];
 
-/* Smooth curve through control points (Catmull-Rom), sampled by x. */
-function sampleTerrain(points, length) {
-  const pts = [];
-  const P = i => points[Math.max(0, Math.min(points.length - 1, i))];
-  for (let x = 0; x <= length; x += 14) {
-    let i = 0;
-    while (i < points.length - 2 && points[i + 1][0] < x) i++;
-    const [x1, y1] = P(i), [x2, y2] = P(i + 1);
-    const y0 = P(i - 1)[1], y3 = P(i + 2)[1];
-    const t = Math.max(0, Math.min(1, (x - x1) / Math.max(1, x2 - x1)));
-    const t2 = t * t, t3 = t2 * t;
-    const y = 0.5 * ((2 * y1) + (-y0 + y2) * t + (2 * y0 - 5 * y1 + 4 * y2 - y3) * t2 + (-y0 + 3 * y1 - 3 * y2 + y3) * t3);
-    pts.push({ x, y });
-  }
-  return pts;
+/* Small seeded random generator: same seed, same level, every visit. */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-/* Turn a list of points into a path with arc lengths + segment angles. */
-function makePath(points) {
+/* Smooth height of a route at x, from its control points (Catmull-Rom). */
+function tierHeightAt(points, x) {
+  const P = i => points[Math.max(0, Math.min(points.length - 1, i))];
+  let i = Math.floor(x / 400);
+  i = Math.max(0, Math.min(points.length - 2, i));
+  while (i < points.length - 2 && points[i + 1][0] < x) i++;
+  while (i > 0 && points[i][0] > x) i--;
+  const [x1, y1] = P(i), [x2, y2] = P(i + 1);
+  const y0 = P(i - 1)[1], y3 = P(i + 2)[1];
+  const t = Math.max(0, Math.min(1, (x - x1) / Math.max(1, x2 - x1)));
+  const t2 = t * t, t3 = t2 * t;
+  return 0.5 * ((2 * y1) + (-y0 + y2) * t + (2 * y0 - 5 * y1 + 4 * y2 - y3) * t2 + (-y0 + 3 * y1 - 3 * y2 + y3) * t3);
+}
+
+/* Turn a list of points into a path with arc lengths + segment angles.
+   Also builds an x-bin index (one entry per 14px) so "what is the
+   surface at this x?" is O(1) even in a 76,000px level. Where several
+   shallow segments share an x (the top and bottom of a loop), the bin
+   keeps the lowest one — the running surface you land on. */
+function makePath(points, tier, kind) {
   const segs = [];
-  let total = 0;
+  let total = 0, minX = Infinity, maxX = -Infinity;
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i], b = points[i + 1];
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 0.001;
     segs.push({ a, b, len, start: total, angle: Math.atan2(b.y - a.y, b.x - a.x) });
     total += len;
+    minX = Math.min(minX, a.x, b.x); maxX = Math.max(maxX, a.x, b.x);
   }
-  return { points, segs, total };
+  const BIN = 14;
+  const binStart = Math.floor(minX / BIN);
+  const bins = new Array(Math.max(1, Math.ceil(maxX / BIN) - binStart + 1)).fill(null);
+  for (const seg of segs) {
+    if (Math.abs(Math.cos(seg.angle)) < 0.45) continue;   /* too steep to stand on */
+    const lo = Math.ceil(Math.min(seg.a.x, seg.b.x) / BIN);
+    const hi = Math.floor(Math.max(seg.a.x, seg.b.x) / BIN);
+    for (let bin = lo; bin <= hi; bin++) {
+      const cx = bin * BIN + BIN / 2;
+      const t = Math.max(0, Math.min(1, (cx - seg.a.x) / ((seg.b.x - seg.a.x) || 1)));
+      const y = seg.a.y + (seg.b.y - seg.a.y) * t;
+      const idx = bin - binStart;
+      if (idx < 0 || idx >= bins.length) continue;
+      if (!bins[idx] || y > bins[idx].y) bins[idx] = { s: seg.start + seg.len * t, y, angle: seg.angle };
+    }
+  }
+  return { points, segs, total, minX, maxX, tier, kind, bins, binStart, binW: BIN };
 }
 function pathPointAt(path, s) {
   s = Math.max(0, Math.min(path.total - 0.001, s));
@@ -603,111 +652,563 @@ function pathPointAt(path, s) {
   const t = (s - seg.start) / seg.len;
   return { x: seg.a.x + (seg.b.x - seg.a.x) * t, y: seg.a.y + (seg.b.y - seg.a.y) * t, angle: seg.angle, seg: lo };
 }
+/* Arc length + height of the running surface at x, or null over a gap. */
 function pathSAtX(path, x) {
-  /* Arc length of the shallowest segment crossing this x (the running surface). */
-  let best = null;
-  for (const seg of path.segs) {
-    const minX = Math.min(seg.a.x, seg.b.x), maxX = Math.max(seg.a.x, seg.b.x);
-    if (x < minX || x > maxX || Math.abs(Math.cos(seg.angle)) < 0.45) continue;
-    const t = (x - seg.a.x) / (seg.b.x - seg.a.x || 1);
-    const y = seg.a.y + (seg.b.y - seg.a.y) * t;
-    if (!best || y > best.y) best = { s: seg.start + seg.len * t, y };
+  if (x < path.minX || x > path.maxX) return null;
+  const idx = Math.floor(x / path.binW) - path.binStart;
+  for (const d of [0, -1, 1, -2, 2]) {
+    const hit = path.bins[idx + d];
+    if (hit) return hit;
   }
-  return best;
+  return null;
 }
 
 /* Build a playable zone from its definition. */
 function buildZone(def) {
-  const sampled = sampleTerrain(def.points, def.length);
-  const inGap = x => def.gaps.some(g => x > g.x1 && x < g.x2);
-  /* Base paths (for drawing the ground) split at gaps. */
-  const basePaths = [];
-  let run = [];
-  for (const p of sampled) {
-    if (inGap(p.x)) { if (run.length > 1) basePaths.push(makePath(run)); run = []; }
-    else run.push(p);
+  const zoneIdx = ZONE_DEFS.indexOf(def);
+  const rng = mulberry32(def.seed);
+  const jit = (amt) => Math.round((rng() * 2 - 1) * amt);
+
+  /* Loops sit on a different route each time, so every route gets one. */
+  const loopPlan = [[2, 1], [5, 0], [8, 2], [11, 1], [14, 0], [16, 2]]
+    .map(([s, t]) => ({ section: s, tier: (t + zoneIdx) % 3, cx: s * SECTION_W + 2100 }));
+
+  /* --- Route control points: a seeded random walk of hills --- */
+  const tierPoints = TIER_Y.map((base, tier) => {
+    const amp = [58, 68, 48][tier], step = [34, 40, 30][tier];
+    const pts = [];
+    let y = base;
+    for (let x = 0; x <= def.length; x += 400) {
+      y += (rng() * 2 - 1) * step + (base - y) * 0.16;   /* wander, pulled back to base */
+      y = Math.max(base - amp, Math.min(base + amp, y));
+      let yy = y;
+      if (x <= 800) yy = base;                            /* flat start */
+      /* Final section: the three routes converge on the beacon. */
+      if (x >= def.length - 4800) {
+        const target = [430, TIER_Y[1], 660][tier];
+        const f = Math.min(1, (x - (def.length - 4800)) / 2400);
+        yy = yy * (1 - f) + target * f;
+      }
+      /* Flatten the ground through each loop on this route. */
+      for (const l of loopPlan) {
+        if (l.tier !== tier) continue;
+        const d = Math.abs(x - l.cx);
+        if (d <= 400) yy = base;
+        else if (d <= 800) yy = yy * 0.45 + base * 0.55;
+      }
+      pts.push([x, Math.round(yy)]);
+    }
+    return pts;
+  });
+  const tierY = (tier, x) => tierHeightAt(tierPoints[tier], x);
+
+  /* --- Feature lists the generator fills in --- */
+  const gaps = [[], [], []];            // per route: {x1, x2, kind}
+  const hardReserve = [[], [], []];     // per route: no gaps or hazards here
+  const softReserve = [[], [], []];     // per route: no hazards here
+  const platforms = [], springs = [], bouncePads = [], boosts = [], spikes = [];
+  const enemies = [], checkpoints = [], forces = [], signs = [], hearts = [];
+  const crystals = [], floors = [];
+  let phase = 0;
+
+  const overlaps = (list, x1, x2) => list.some(r => x1 < r.x2 && x2 > r.x1);
+  function reserve(tier, x1, x2, hard) { (hard ? hardReserve : softReserve)[tier].push({ x1, x2 }); }
+  function hazardClear(tier, x, margin) {
+    return !overlaps(gaps[tier], x - margin, x + margin) &&
+           !overlaps(hardReserve[tier], x - margin, x + margin) &&
+           !overlaps(softReserve[tier], x - margin, x + margin);
   }
-  if (run.length > 1) basePaths.push(makePath(run));
-  /* Lower floors under gaps, so a fall is recoverable via a spring. */
-  const floorPaths = def.gaps.map(g => {
+  function addGap(tier, x, w, kind) {
+    if (x < 900 || x + w > def.length - 900) return false;
+    if (overlaps(gaps[tier], x, x + w)) return false;
+    if (overlaps(hardReserve[tier], x, x + w)) return false;
+    gaps[tier].push({ x1: x, x2: x + w, kind: kind || "drop" });
+    return true;
+  }
+  const addPlatform = (x, y, w, type, opts) => {
+    const p = Object.assign({ x, y, w, type: type || "ice", state: "ok", timer: 0, fallY: 0,
+      baseX: x, baseY: y, axis: "x", range: 0, speed: 0, phase: rng() * 6, dx: 0, dy: 0 }, opts || {});
+    platforms.push(p); return p;
+  };
+  const launcherFloating = (x, y) => [0, 1, 2].some(t =>
+    overlaps(gaps[t], x - 24, x + 24) && Math.abs(tierY(t, x) - y) < 90);
+  const addSpring = (x, y, dir, power) => {
+    if (launcherFloating(x, y)) return;
+    springs.push({ x, y, dir: dir || 0, power: power || 16.5, anim: 0, cool: 0 });
+    for (let t = 0; t < 3; t++) reserve(t, x - 46, x + 46, true);
+  };
+  const addBounce = (x, y, power) => {
+    if (launcherFloating(x, y)) return;
+    bouncePads.push({ x, y, power: power || 20.5, anim: 0, cool: 0 });
+    for (let t = 0; t < 3; t++) reserve(t, x - 46, x + 46, true);
+  };
+  const addBoost = (tier, x) => {
+    if (!hazardClear(tier, x, 60)) return false;
+    boosts.push({ x, y: tierY(tier, x), dir: 1, cool: 0, tier });
+    reserve(tier, x - 56, x + 56, true);
+    return true;
+  };
+  const addSign = (tier, x, label, dir, colour) => {
+    if (overlaps(gaps[tier], x - 24, x + 24)) return;
+    signs.push({ x, y: tierY(tier, x), label, dir: dir || "right", colour: colour || "#8a5a33" });
+    reserve(tier, x - 38, x + 38, true);
+  };
+  function addSpikes(tier, x, w) {
+    w = w || 92;
+    if (!hazardClear(tier, x + w / 2, w / 2 + 90)) return false;
+    spikes.push({ x, w, y: tierY(tier, x + w / 2), tier });
+    reserve(tier, x - 70, x + w + 70, true);
+    crystalArc(x - 30, tierY(tier, x) - 120, x + w + 30, tierY(tier, x + w) - 120, 5);
+    return true;
+  }
+  function addEnemy(tier, x, range) {
+    if (!hazardClear(tier, x, (range || 130) + 70)) return false;
+    enemies.push({ homeX: x, x, y: tierY(tier, x), tier, range: range || 130,
+      dir: rng() > 0.5 ? 1 : -1, speed: 0.72 + rng() * 0.34, alive: true, phase: rng() * 6 });
+    reserve(tier, x - (range || 130) - 46, x + (range || 130) + 46, true);
+    return true;
+  }
+  function crystalTrail(tier, x, n, dy) {
+    n = n || 6;
+    for (let i = 0; i < n; i++) {
+      const cx = x + i * 46;
+      if (overlaps(gaps[tier], cx, cx)) continue;
+      crystals.push({ x: cx, y: tierY(tier, cx) + (dy || -46), taken: false, phase: phase++ * 0.7 });
+    }
+  }
+  function crystalArc(x1, y1, x2, y2, n, lift) {
+    n = Math.min(n, 6);
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      crystals.push({ x: x1 + (x2 - x1) * t,
+        y: y1 + (y2 - y1) * t - Math.sin(t * Math.PI) * (lift || 46),
+        taken: false, phase: phase++ * 0.7 });
+    }
+  }
+  function crystalCache(cx, cy, n) {
+    n = Math.min(n, 8);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      crystals.push({ x: cx + Math.cos(a) * 58, y: cy + Math.sin(a) * 42, taken: false, phase: phase++ * 0.7 });
+    }
+    crystals.push({ x: cx, y: cy, taken: false, phase: phase++ * 0.7 });
+  }
+  function addForce(x1, x2, yTop, yBot, fx, fy, label) {
+    forces.push({ x1, x2, yTop, yBot, fx, fy, label });
+  }
+
+  /* Climb a route: bounce pad, a gap in the route above to rise through,
+     a halfway platform with a spring on it. Works at any speed. */
+  function climbPoint(fromTier, x, label) {
+    const up = fromTier - 1;
+    if (up < 0 || overlaps(hardReserve[up], x + 40, x + 620)) return false;
+    if (overlaps(gaps[fromTier], x - 60, x + 60)) return false;
+    if (!addGap(up, x + 40, 580, "climb")) return false;
+    const upY = tierY(up, x + 700), fromY = tierY(fromTier, x);
+    addBounce(x, fromY, 20.5);
+    /* The halfway platform sits where a running bounce actually lands
+       (about 500px past the pad), with its spring at the far end. */
+    const platY = Math.min(fromY - 150, upY + 175);
+    addPlatform(x + 260, platY, 300, "ice");
+    addSpring(x + 525, platY, 0, 16.5);
+    crystalArc(x + 30, fromY - 150, x + 560, upY - 70, 7, 90);
+    if (label) addSign(fromTier, x - 190, label, "up", "#1d8a6b");
+    reserve(fromTier, x - 260, x + 420, false);
+    reserve(up, x + 560, x + 980, false);       /* safe landing on the upper route */
+    return true;
+  }
+  /* Drop a route: a signed gap with the route below solid to catch you. */
+  function dropPoint(tier, x, label, w) {
+    w = w || 320;
+    if (tier >= 2 || !addGap(tier, x, w, "drop")) return false;
+    crystalArc(x + 20, tierY(tier, x) - 70, x + w + 260, tierY(tier + 1, x + w + 260) - 70, 6, 10);
+    if (label) addSign(tier, x - 190, label, "down", "#7a4a9e");
+    reserve(tier + 1, x - 60, x + w + 520, false);  /* safe landing below */
+    reserve(tier, x - 320, x - 40, false);
+    return true;
+  }
+  /* Platform hops across a wide gap in a route (fall = drop a route). */
+  function platformHops(tier, x, w, type) {
+    if (!addGap(tier, x, w, "hops")) return false;
+    const y = tierY(tier, x);
+    const hops = Math.max(2, Math.round(w / 300));
+    for (let i = 0; i < hops; i++) {
+      const px = x + 90 + i * ((w - 180) / Math.max(1, hops - 1)) - 75;
+      addPlatform(px, y - 26 - (i % 2) * 62, 150, type || "ice");
+    }
+    crystalArc(x, y - 130, x + w, tierY(tier, x + w) - 130, 7, 40);
+    reserve(tier === 2 ? 2 : tier + 1, x, x + w + 300, false);
+    return true;
+  }
+  /* A moving platform ferrying Pebble across a wide gap. */
+  function movingHops(tier, x, w) {
+    if (!addGap(tier, x, w, "moving")) return false;
+    const y = tierY(tier, x);
+    addPlatform(x + w / 2 - 105, y - 16, 210, "moving",
+      { axis: "x", range: Math.max(140, w / 2 - 190), speed: 0.011, phase: rng() * 6 });
+    crystalArc(x, y - 140, x + w, tierY(tier, x + w) - 140, 7, 36);
+    if (tier < 2) reserve(tier + 1, x, x + w + 300, false);
+    return true;
+  }
+  /* Cracking-ice bridge over a gap; dawdle and you drop a route. */
+  function crackBridge(tier, x, w) {
+    if (!addGap(tier, x, w, "bridge")) return false;
+    addPlatform(x - 16, tierY(tier, x - 20), w + 32, "crack");
+    crystalTrail(tier, x + 40, Math.max(3, Math.floor(w / 90)), -64);
+    if (tier < 2) reserve(tier + 1, x, x + w + 300, false);
+    return true;
+  }
+  /* A signed death pit on the low route, crossed by moving platform.
+     The routes above stay solid, so only low-route players meet it. */
+  function deathPit(x) {
+    const w = 760;
+    reserve(0, x - 200, x + w + 200, true);
+    reserve(1, x - 200, x + w + 200, true);
+    if (!addGap(2, x, w, "death")) return false;
+    const y = tierY(2, x);
+    addPlatform(x + w / 2 - 125, y - 12, 250, "moving",
+      { axis: "x", range: 215, speed: 0.010, phase: 0 });
+    addSign(2, x - 300, "DANGER!", "right", "#b03a2e");
+    signs.push({ x: x - 120, y: tierY(2, x - 120), label: "!", dir: "right", colour: "#b03a2e" });
+    crystalArc(x, y - 150, x + w, tierY(2, x + w) - 150, 8, 30);
+    checkpoints.push({ x: x - 560, y: tierY(2, x - 560), tier: 2, active: false });
+    reserve(2, x - 700, x - 40, true);
+    reserve(2, x + w + 40, x + w + 520, false);
+    return true;
+  }
+  /* Low-route floor under a gap: riverbed / lake ice / deep snow,
+     with a spring back up. Falling here costs time, not a life. */
+  function lowFloor(x, w, kind) {
+    if (!addGap(2, x, w, kind || "river")) return false;
+    const y = tierY(2, x + w / 2) + 190;
+    floors.push({ x1: x, x2: x + w, y, kind: kind || "river" });
+    addSpring(x + w / 2, y, 0, 18.5);
+    crystalTrail(2, x + 60, Math.max(3, Math.floor(w / 110)), -40);
+    if (def.gimmick === "current")
+      addForce(x, x + w, y - 170, y + 16, 0.05, 0, "current");
+    reserve(2, x + w + 40, x + w + 460, false);
+    return true;
+  }
+
+  /* --- Checkpoints first: start of every section, on every route,
+         so a death never loses more than about 15 seconds. --- */
+  for (let s = 0; s < SECTIONS; s++) {
+    const x = s === 0 ? 3650 : s * SECTION_W + 300;
+    for (let tier = 0; tier < 3; tier++) {
+      checkpoints.push({ x, y: tierY(tier, x), tier, active: false });
+      reserve(tier, x - 200, x + 320, true);
+    }
+  }
+
+  /* --- Loops, death pits and secrets reserve their ground first --- */
+  for (const l of loopPlan) {
+    boosts.push({ x: l.cx - 540, y: tierY(l.tier, l.cx - 540), dir: 1, cool: 0, tier: l.tier });
+    addSign(l.tier, l.cx - 820, "LOOP", "right", "#2456a6");
+    if (l.tier > 0) addGap(l.tier - 1, l.cx - 200, 400, "loopdrop");
+    reserve(l.tier, l.cx - 900, l.cx + 620, true);
+    if (l.tier > 0) reserve(l.tier - 1, l.cx - 560, l.cx + 620, false);
+    if (l.tier < 2) reserve(l.tier + 1, l.cx - 400, l.cx + 620, false);
+  }
+  deathPit(7 * SECTION_W + 2100);
+  deathPit(12 * SECTION_W + 2100);
+  /* Secret alcoves above the high route: bounce up for a crystal cache. */
+  [5, 9, 13, 16].forEach((s, i) => {
+    const x = s * SECTION_W + 3250;
+    const platY = tierY(0, x) - 272;
+    addPlatform(x - 130, platY, 280, "ice");
+    crystalCache(x + 10, platY - 86, 11);
+    if (i === 1 || i === 3) hearts.push({ x: x + 10, y: platY - 70, taken: false, phase: 0 });
+    addBounce(x - 330, tierY(0, x - 330), 20.5);
+    addSign(0, x - 540, "SECRET?", "up", "#b8860b");
+    reserve(0, x - 640, x + 480, true);
+  });
+  /* A labelled shortcut: low route springs up and boosts past a gauntlet. */
+  climbPoint(2, 11 * SECTION_W + 900, "SHORTCUT");
+  boosts.push({ x: 11 * SECTION_W + 1750, y: tierY(1, 11 * SECTION_W + 1750), dir: 1, cool: 0, tier: 1 });
+
+  /* --- Intro section: the first split, signposted --- */
+  addSign(1, 480, "MID", "right", "#2456a6");
+  crystalTrail(1, 620, 5, -46);
+  climbPoint(1, 1180, "HIGH");
+  crystalTrail(0, 2050, 6, -46);
+  addSpikes(0, 2620, 92);
+  addEnemy(0, 3150, 120);
+  dropPoint(1, 2280, "LOW", 290);
+  addEnemy(1, 2980, 110);
+  crystalTrail(1, 2620, 4, -46);
+  boosts.push({ x: 3380, y: tierY(1, 3380), dir: 1, cool: 0, tier: 1 });
+  crystalTrail(2, 2720, 6, -46);
+  addBoost(2, 3150);
+  addEnemy(2, 3420, 90);
+
+  /* --- Section templates: each dresses all three routes differently --- */
+  function applyTemplate(type, s, x0) {
+    const r = (s + zoneIdx) % 3, r2 = (r + 1) % 3, r3 = (r + 2) % 3;
+    if (type === "hills") {
+      addBoost(r, x0 + 1150);
+      crystalArc(x0 + 1300, tierY(r, x0 + 1300) - 90, x0 + 1900, tierY(r, x0 + 1900) - 90, 7, 70);
+      addEnemy(r2, x0 + 1950 + jit(120), 140);
+      addSpikes(r3, x0 + 1650, 92);
+      /* A cache platform over the mid route, reached by its spring. */
+      if (hazardClear(1, x0 + 2550, 200)) {
+        addSpring(x0 + 2420, tierY(1, x0 + 2420), 0, 16.5);
+        addPlatform(x0 + 2630, tierY(1, x0 + 2740) - 196, 220, "ice");
+        crystalCache(x0 + 2740, tierY(1, x0 + 2740) - 272, 7);
+      }
+    } else if (type === "bridges") {
+      crackBridge(1, x0 + 1450, 380);
+      movingHops(0, x0 + 1950, 820);
+      addSpikes(2, x0 + 1500, 110);
+      addSpring(x0 + 1380, tierY(2, x0 + 1380), 1, 0);
+      if (def.gimmick === "crack") crackBridge(2, x0 + 2350, 420);
+      else lowFloor(x0 + 2350, 620, def.gimmick === "current" ? "river" : "gully");
+    } else if (type === "tower") {
+      climbPoint(1, x0 + 1250, def.routeNames[0].split(" ")[0].toUpperCase());
+      climbPoint(2, x0 + 2350, null);
+      addEnemy(2, x0 + 1550, 130);
+      addEnemy(0, x0 + 2650 + jit(100), 120);
+      crystalTrail(0, x0 + 2050, 6, -46);
+    } else if (type === "gauntlet") {
+      addEnemy(r, x0 + 1250, 150); addEnemy(r, x0 + 2150, 150);
+      addEnemy(r2, x0 + 1700, 140);
+      addSpikes(r2, x0 + 2450, 110);
+      addSpikes(r3, x0 + 1450, 92);
+      addBoost(r3, x0 + 2350);
+      crystalTrail(r3, x0 + 2500, 6, -50);
+    } else if (type === "chute") {
+      for (let tier = 0; tier < 3; tier++) {
+        addBoost(tier, x0 + 1050 + tier * 160);
+        crystalArc(x0 + 1250, tierY(tier, x0 + 1250) - 80, x0 + 2050, tierY(tier, x0 + 2050) - 80, 8, 56);
+      }
+      addSign(1, x0 + 760, "SLIDE!", "right", "#1d8a6b");
+      dropPoint(0, x0 + 2550, null, 300);
+      addSpikes(2, x0 + 2650, 92);
+    } else if (type === "crossing") {
+      platformHops(0, x0 + 1300, 860, "crack");
+      crackBridge(1, x0 + 2250, 400);
+      if (s !== 7 && s !== 12) lowFloor(x0 + 1450, 760, def.gimmick === "current" ? "river" : "gully");
+      addEnemy(1, x0 + 1650, 120);
+    } else if (type === "gimmick") {
+      if (def.gimmick === "crack") {
+        crackBridge(1, x0 + 1250, 460);
+        crackBridge(0, x0 + 2250, 420);
+        addBoost(2, x0 + 1350); addBoost(2, x0 + 2250);
+        addSign(2, x0 + 1000, "LAKE TUNNEL", "right", "#2456a6");
+        addSpikes(2, x0 + 2750, 92);
+      } else if (def.gimmick === "current") {
+        addForce(x0 + 950, x0 + 2950, tierY(2, x0 + 1900) - 150, tierY(2, x0 + 1900) + 24, 0.05, 0, "current");
+        addSign(2, x0 + 700, "RIVER", "right", "#1d8a6b");
+        crystalTrail(2, x0 + 1200, 8, -50);
+        /* Up-current shaft from the river to the mine path. */
+        if (addGap(1, x0 + 2550, 300, "shaft")) {
+          addForce(x0 + 2580, x0 + 2820, tierY(1, x0 + 2700) - 90, tierY(2, x0 + 2700) + 10, 0.02, -1.02, "upcurrent");
+          addSign(2, x0 + 2320, "UP-CURRENT", "up", "#1d8a6b");
+          reserve(1, x0 + 2820, x0 + 3300, false);
+        }
+        platformHops(0, x0 + 1450, 720, "ice");
+        addEnemy(1, x0 + 1750, 130);
+      } else { /* wind */
+        addForce(x0 + 950, x0 + 3150, tierY(0, x0 + 2000) - 190, tierY(0, x0 + 2000) + 24, 0.04, 0, "tailwind");
+        addSign(0, x0 + 700, "TAILWIND", "right", "#1d8a6b");
+        crystalTrail(0, x0 + 1250, 8, -50);
+        /* Updraft shaft from the cliff path to the ridge. */
+        if (addGap(0, x0 + 2550, 300, "shaft")) {
+          addForce(x0 + 2580, x0 + 2820, tierY(0, x0 + 2700) - 90, tierY(1, x0 + 2700) + 10, 0.02, -1.02, "updraft");
+          addSign(1, x0 + 2320, "UPDRAFT", "up", "#1d8a6b");
+          reserve(0, x0 + 2820, x0 + 3300, false);
+        }
+        addForce(x0 + 1200, x0 + 2600, tierY(2, x0 + 1900) - 150, tierY(2, x0 + 1900) + 24, -0.06, 0, "headwind");
+        addSign(2, x0 + 950, "HEADWIND", "right", "#7a4a9e");
+        addEnemy(1, x0 + 1750, 130);
+      }
+    } else if (type === "climb") {
+      /* Staircase of platforms from mid to high, through a gap in high. */
+      if (addGap(0, x0 + 1300, 980, "stairs")) {
+        for (let i = 0; i < 4; i++)
+          addPlatform(x0 + 1330 + i * 235, tierY(1, x0 + 1400) - 118 - i * 82, 170, "ice");
+        crystalArc(x0 + 1350, tierY(1, x0 + 1350) - 170, x0 + 2250, tierY(0, x0 + 2250) - 80, 8, 30);
+        reserve(0, x0 + 2250, x0 + 2750, false);
+        addSign(1, x0 + 1060, "STAIRS UP", "up", "#1d8a6b");
+      }
+      climbPoint(2, x0 + 2550, null);
+      addEnemy(2, x0 + 1650, 140);
+      addSpikes(1, x0 + 2750, 92);
+    } else if (type === "crumble") {
+      platformHops(0, x0 + 1250, 900, "crack");
+      platformHops(1, x0 + 2350, 780, "crack");
+      addEnemy(2, x0 + 1550, 140);
+      addSpikes(2, x0 + 2450, 110);
+      addSpring(x0 + 2320, tierY(2, x0 + 2320), 1, 0);
+    } else { /* speed */
+      for (let tier = 0; tier < 3; tier++) {
+        addBoost(tier, x0 + 1100 + tier * 220);
+        crystalTrail(tier, x0 + 1350 + tier * 220, 8, -46);
+      }
+      addSign(1, x0 + 820, "FULL SPEED!", "right", "#b8860b");
+      dropPoint(r, x0 + 2650, null, 300);
+      addEnemy(r2, x0 + 2750, 120);
+    }
+  }
+
+  const TYPES = ["hills", "bridges", "tower", "gauntlet", "chute",
+                 "crossing", "gimmick", "climb", "crumble", "speed"];
+  for (let s = 1; s < SECTIONS - 1; s++) {
+    const x0 = s * SECTION_W;
+    const type = TYPES[(s + zoneIdx * 3) % TYPES.length];
+    applyTemplate(type, s, x0);
+    /* The zone gimmick returns in every section, not just its own:
+       cracking ice, river currents, or ridge winds. */
+    if (def.gimmick === "crack") {
+      if (!crackBridge(s % 3, x0 + 3050, 360)) crackBridge((s + 1) % 3, x0 + 650, 360);
+    } else if (def.gimmick === "current" && type !== "gimmick") {
+      /* The river current stops before a death pit: it should carry
+         Pebble along the low route, not shove him into the pit. */
+      const currentEnd = (s === 7 || s === 12) ? x0 + 1550 : x0 + 3100;
+      addForce(x0 + 900, currentEnd, tierY(2, x0 + 2000) - 150, tierY(2, x0 + 2000) + 24, 0.05, 0, "current");
+    } else if (def.gimmick === "wind" && type !== "gimmick") {
+      if (s % 2 === 0)
+        addForce(x0 + 900, x0 + 3100, tierY(0, x0 + 2000) - 190, tierY(0, x0 + 2000) + 24, 0.04, 0, "tailwind");
+      else {
+        /* Headwind also stops before a death pit, for fairness. */
+        const windEnd = (s === 7 || s === 12) ? x0 + 1550 : x0 + 3100;
+        addForce(x0 + 900, windEnd, tierY(2, x0 + 2000) - 150, tierY(2, x0 + 2000) + 24, -0.06, 0, "headwind");
+      }
+    }
+    /* Every section also gets a way up, a way down, crystal trails
+       on each route, and a patrol — routes keep splitting/rejoining. */
+    if (s % 2 === 0) { if (!climbPoint(2, x0 + 850, null)) climbPoint(2, x0 + 3350, null); }
+    else if (!climbPoint(1, x0 + 850, null)) climbPoint(1, x0 + 3350, null);
+    const dropTier = s % 2 === 0 ? 0 : 1;
+    if (!dropPoint(dropTier, x0 + 2850, null)) dropPoint(dropTier, x0 + 1250, null);
+    for (let tier = 0; tier < 3; tier++) {
+      crystalTrail(tier, x0 + 1500, 5, -46);
+      if (tier === s % 3) crystalTrail(tier, x0 + 2450, 5, -46);
+      /* One patrol per route per section, trying a few spots. */
+      for (const off of [1800 + jit(140), 2080, 1540, 2380])
+        if (addEnemy(tier, x0 + off, 125)) break;
+    }
+    for (const off of [2200, 1960, 2520])
+      if (addSpikes(s % 3, x0 + off, 92)) break;
+    for (const off of [2920, 1180, 2620])
+      if (addEnemy((s + 1) % 3, x0 + off, 120)) break;
+    for (const off of [1160, 3180])
+      if (addSpikes((s + 2) % 3, x0 + off, 92)) break;
+  }
+
+  /* Extra hearts on the high and low routes reward exploring. */
+  hearts.push({ x: 10 * SECTION_W + 1600, y: tierY(0, 10 * SECTION_W + 1600) - 72, taken: false, phase: 2 });
+  hearts.push({ x: 3 * SECTION_W + 1600, y: tierY(2, 3 * SECTION_W + 1600) - 72, taken: false, phase: 4 });
+
+  /* --- Final section: routes converge on the beacon --- */
+  const fx0 = (SECTIONS - 1) * SECTION_W;
+  addSign(0, fx0 + 750, "GOAL", "right", "#b8860b");
+  addSign(2, fx0 + 750, "GOAL", "right", "#b8860b");
+  dropPoint(0, fx0 + 1050, null, 400);
+  crystalTrail(1, fx0 + 1650, 7, -46);
+  boosts.push({ x: fx0 + 1500, y: tierY(1, fx0 + 1500), dir: 1, cool: 0, tier: 1 });
+  /* The low route has risen close to the mid route here, so a diagonal
+     spring is enough to hop up to the beacon run. */
+  addSpring(fx0 + 1400, tierY(2, fx0 + 1400), 1, 0);
+  addSign(2, fx0 + 1150, "SPRING UP", "up", "#1d8a6b");
+  crystalArc(fx0 + 1420, tierY(2, fx0 + 1420) - 110, fx0 + 1900, tierY(1, fx0 + 1900) - 80, 6, 40);
+  crystalArc(fx0 + 1750, tierY(1, fx0 + 1750) - 90, def.goalX - 120, tierY(1, def.goalX) - 110, 7, 60);
+  addSign(1, fx0 + 1850, "BEACON!", "right", "#b8860b");
+
+  /* --- Turn route runs (split at gaps) into paths --- */
+  const LOOP_R = 105;
+  const loops = loopPlan.map(l => ({ cx: l.cx, tier: l.tier, groundY: tierY(l.tier, l.cx) }));
+  const basePaths = [];
+  for (let tier = 0; tier < 3; tier++) {
+    const startX = tier === 1 ? 0 : 650;
+    const endX = tier === 1 ? def.length : def.length - 1200;
+    const cuts = gaps[tier].slice().sort((a, b) => a.x1 - b.x1);
+    let runStart = startX;
+    const runs = [];
+    for (const g of cuts) {
+      if (g.x1 > runStart) runs.push([runStart, Math.min(g.x1, endX)]);
+      runStart = Math.max(runStart, g.x2);
+    }
+    if (runStart < endX) runs.push([runStart, endX]);
+    for (const [x1, x2] of runs) {
+      if (x2 - x1 < 60) continue;
+      const pts = [];
+      for (let x = x1; x < x2; x += 14) pts.push({ x, y: tierY(tier, x) });
+      pts.push({ x: x2, y: tierY(tier, x2) });
+      basePaths.push(makePath(pts, tier, "route"));
+    }
+  }
+  /* Floors under low-route river/lake/gully gaps. */
+  const floorPaths = floors.map(f => {
     const path = makePath([
-      { x: g.x1 - 190, y: g.floorY + 30 }, { x: g.x1 - 10, y: g.floorY },
-      { x: g.x2 + 10, y: g.floorY }, { x: g.x2 + 200, y: g.floorY + 30 },
-    ]);
-    path.floorGap = g; /* drawn only inside the gap, but solid a little beyond it */
+      { x: f.x1 - 170, y: f.y + 34 }, { x: f.x1 - 10, y: f.y },
+      { x: f.x2 + 10, y: f.y }, { x: f.x2 + 180, y: f.y + 34 },
+    ], 2, "floor");
+    path.floorGap = f;
     return path;
   });
-  /* Player paths: base paths with loop circles spliced in. */
-  const LOOP_R = 105;
+  /* Player paths: route paths with loop circles spliced in, plus floors. */
   const playerPaths = basePaths.map(path => {
     let pts = path.points.slice();
-    for (const cx of def.loops) {
-      if (cx < pts[0].x || cx > pts[pts.length - 1].x) continue;
-      const groundY = pts.reduce((best, p) => Math.abs(p.x - cx) < Math.abs(best.x - cx) ? p : best, pts[0]).y;
-      const before = pts.filter(p => p.x < cx - 4);
-      const after = pts.filter(p => p.x > cx + 4);
+    for (const l of loops) {
+      if (l.tier !== path.tier || l.cx < pts[0].x + 200 || l.cx > pts[pts.length - 1].x - 200) continue;
+      const before = pts.filter(p => p.x < l.cx - 4);
+      const after = pts.filter(p => p.x > l.cx + 4);
       const circle = [];
       const steps = 64;
       for (let i = 0; i <= steps; i++) {
         const th = Math.PI / 2 - (i / steps) * Math.PI * 2; /* bottom, round, back to bottom */
-        circle.push({ x: cx + Math.cos(th) * LOOP_R, y: groundY - LOOP_R + Math.sin(th) * LOOP_R });
+        circle.push({ x: l.cx + Math.cos(th) * LOOP_R, y: l.groundY - LOOP_R + Math.sin(th) * LOOP_R });
       }
       pts = before.concat(circle, after);
     }
-    return makePath(pts);
+    return makePath(pts, path.tier, "route");
   }).concat(floorPaths);
 
-  const zone = { def, basePaths, floorPaths, playerPaths, loopR: LOOP_R,
-                 loops: def.loops.map(cx => ({ cx, groundY: 0 })) };
-  zone.groundYAt = x => {
-    let best = null;
-    for (const path of basePaths) {
-      const hit = pathSAtX(path, x);
-      if (hit && (best === null || hit.y > best)) best = hit.y;
-    }
-    return best === null ? 440 : best;
-  };
-  for (const l of zone.loops) l.groundY = zone.groundYAt(l.cx);
-
-  /* Entities, placed relative to the terrain. */
-  zone.crystals = [];
-  for (const spec of def.crystals) {
-    if (spec.loop !== undefined) {
-      const l = zone.loops[spec.loop];
-      for (let i = 0; i < 8; i++) {
-        const th = Math.PI / 2 - (i / 8) * Math.PI * 2;
-        zone.crystals.push({ x: l.cx + Math.cos(th) * 62, y: l.groundY - LOOP_R + Math.sin(th) * 62, taken: false, phase: i });
-      }
-      continue;
-    }
-    for (let i = 0; i < spec.n; i++) {
-      const x = spec.x + i * spec.dx;
-      const arcLift = spec.arc ? Math.sin((i / Math.max(1, spec.n - 1)) * Math.PI) * spec.arc : 0;
-      zone.crystals.push({ x, y: zone.groundYAt(x) + spec.dy - arcLift, taken: false, phase: i * 0.7 });
+  /* Crystal rings inside each loop. */
+  for (const l of loops) {
+    for (let i = 0; i < 6; i++) {
+      const th = Math.PI / 2 - (i / 6) * Math.PI * 2;
+      crystals.push({ x: l.cx + Math.cos(th) * 62,
+        y: l.groundY - LOOP_R + Math.sin(th) * 62, taken: false, phase: phase++ * 0.7 });
     }
   }
-  zone.platforms = (def.platforms || []).map(p => ({
-    x: p.x, w: p.w, y: zone.groundYAt(p.x + p.w / 2) + p.dy, type: "ice", state: "ok", timer: 0, fallY: 0,
-  })).concat((def.bridges || []).map(b => ({
-    x: b.x, w: b.w, y: zone.groundYAt(b.x + 20), type: "crack", state: "ok", timer: 0, fallY: 0,
-  })));
-  zone.springs = (def.springs || []).map(s => ({ x: s.x, y: zone.groundYAt(s.x), dir: s.dir || 0, anim: 0, cool: 0 }))
-    .concat(def.gaps.map(g => ({ x: (g.x1 + g.x2) / 2, y: g.floorY, dir: 0, anim: 0, cool: 0, power: 17.5 })));
-  zone.bouncePads = (def.bouncePads || []).map(b => ({ x: b.x, y: zone.groundYAt(b.x), power: b.power || 18, anim: 0, cool: 0 }));
-  zone.boosts = (def.boosts || []).map(b => ({ x: b.x, y: zone.groundYAt(b.x), dir: b.dir || 1, cool: 0 }));
-  zone.spikes = (def.spikes || []).map(s => ({ x: s.x, w: s.w || 76, y: zone.groundYAt(s.x + (s.w || 76) / 2) }));
-  zone.enemies = (def.enemies || []).map(e => ({
-    homeX: e.x, x: e.x, y: zone.groundYAt(e.x), range: e.range || 120,
-    dir: 1, speed: 0.85, alive: true, phase: Math.random() * 6,
-  }));
-  zone.checkpoints = (def.checkpoints || []).map(x => ({ x, y: zone.groundYAt(x), active: false }));
-  zone.forces = (def.currents || []).concat(def.winds || []).map(f => ({
-    x1: f.x1, x2: f.x2, fx: f.fx || 0, fy: f.fy || 0, label: f.label,
-    yBot: Math.max(zone.groundYAt(f.x1), zone.groundYAt(f.x2)) + 10,
-    yTop: Math.min(zone.groundYAt(f.x1), zone.groundYAt(f.x2)) - (f.h || 160),
-  }));
-  zone.goal = { x: def.goalX, y: zone.groundYAt(def.goalX) };
-  zone.totalCrystals = zone.crystals.length;
+  crystals.sort((a, b) => a.x - b.x);
+  enemies.sort((a, b) => a.x - b.x);
+  checkpoints.sort((a, b) => a.x - b.x);
+
+  const zone = {
+    def, basePaths, floorPaths, playerPaths, loops, loopR: LOOP_R,
+    platforms, springs, bouncePads, boosts, spikes, enemies,
+    checkpoints, forces, signs, hearts, crystals, gaps,
+    goal: { x: def.goalX, y: tierY(1, def.goalX) },
+    totalCrystals: crystals.length,
+    tierY,
+  };
+  /* Surface height of one route at x, or null over a gap. */
+  zone.surfaceAtTier = (tier, x) => {
+    for (const path of basePaths) {
+      if (path.tier !== tier) continue;
+      const hit = pathSAtX(path, x);
+      if (hit) return hit.y;
+    }
+    return null;
+  };
+  /* Highest solid surface at or below y (for dropped crystals). */
+  zone.surfaceBelow = (x, y) => {
+    let best = null;
+    for (const path of basePaths.concat(floorPaths)) {
+      const hit = pathSAtX(path, x);
+      if (hit && hit.y >= y - 24 && (best === null || hit.y < best)) best = hit.y;
+    }
+    for (const plat of platforms) {
+      if (plat.state !== "gone" && x > plat.x && x < plat.x + plat.w &&
+          plat.y >= y - 24 && (best === null || plat.y < best)) best = plat.y;
+    }
+    return best === null ? y + 420 : best;
+  };
+  zone.groundYAt = (x, nearY) => zone.surfaceBelow(x, nearY === undefined ? -400 : nearY);
+  /* Which route a y position belongs to: 0 high, 1 mid, 2 low. */
+  zone.routeAt = y => (y < 345 ? 0 : y < 695 ? 1 : 2);
   return zone;
 }
 
@@ -721,9 +1222,18 @@ const Player = {
   pathIdx: 0, s: 0, platform: null,                // where he is attached to the ground
   halfH: 22, invincible: 0, charge: 0, coyote: 0, jumpBuffer: 0,
   jumpCutAllowed: false, slideLock: 0, animTime: 0, dead: false, squash: 0,
-  reset(x, zone) {
-    const hit = pathSAtX(zone.playerPaths[0], x);
-    this.pathIdx = 0; this.s = hit ? hit.s : 0;
+  /* Respawn on the route nearest to yHint (checkpoints remember theirs). */
+  reset(x, zone, yHint) {
+    const targetY = yHint === undefined ? TIER_Y[1] : yHint;
+    let best = null;
+    zone.playerPaths.forEach((path, pathIdx) => {
+      if (path.floorGap) return;
+      const hit = pathSAtX(path, x);
+      if (hit && (!best || Math.abs(hit.y - targetY) < Math.abs(best.hit.y - targetY)))
+        best = { pathIdx, hit };
+    });
+    this.pathIdx = best ? best.pathIdx : 0;
+    this.s = best ? best.hit.s : 0;
     this.gsp = 0; this.vx = 0; this.vy = 0; this.facing = 1;
     this.state = "ground"; this.platform = null; this.charge = 0;
     this.invincible = 90; this.dead = false; this.slideLock = 0;
@@ -782,6 +1292,15 @@ function updatePlayer(zone) {
   let fx = 0, fy = 0;
   for (const f of zone.forces) {
     if (P.x > f.x1 && P.x < f.x2 && P.y > f.yTop && P.y < f.yBot) { fx += f.fx; fy += f.fy; }
+  }
+  /* Updraft / up-current shafts lift Pebble off the ground and carry
+     him up to the route above; steering still works on the way up. */
+  if (fy <= -0.75 && (P.state === "ground" || P.state === "slide")) {
+    becomeAirborne(P.gsp, -3.4);
+    P.coyote = 0;
+    spawnParticles(P.x, P.y + 18, 5, "spray");
+    updateAir(zone, fx, fy);
+    return;
   }
 
   if (P.state === "charge") {
@@ -846,6 +1365,13 @@ function updatePlayer(zone) {
     const onLoop = Math.abs(Math.cos(P.angle)) < 0.92 && Math.abs(P.gsp) > 3 &&
                    zone.loops.some(l => Math.abs(P.x - l.cx) < zone.loopR + 30);
     P.gsp += onLoop ? Math.sin(P.angle) * PHYS.LOOP_GRAVITY : slopePull;
+    /* Gentle drag above top speed: boosts and downhill slides are a
+       reward that fades, not a permanent cruising speed. This is what
+       keeps a clean run over two minutes without feeling sluggish. */
+    if (!onLoop && Math.abs(P.gsp) > PHYS.TOP_SPEED) {
+      const excess = Math.abs(P.gsp) - PHYS.TOP_SPEED;
+      P.gsp -= Math.sign(P.gsp) * (sliding ? 0.012 + excess * 0.006 : 0.04 + excess * 0.018);
+    }
     P.gsp = clamp(P.gsp + fx * 1.4, -PHYS.MAX_SPEED, PHYS.MAX_SPEED);
     if (P.gsp !== 0 && !sliding && dir === 0) P.facing = Math.sign(P.gsp);
     if (sliding && P.gsp !== 0) P.facing = Math.sign(P.gsp);
@@ -853,7 +1379,7 @@ function updatePlayer(zone) {
     /* Spray snow while sliding or running fast. */
     if (sliding && Math.abs(P.gsp) > 4 && P.animTime % 2 === 0)
       spawnParticles(P.x - P.facing * 18, P.y + 12, 2, "spray");
-    else if (!sliding && Math.abs(P.gsp) > 7.5 && P.animTime % 3 === 0)
+    else if (!sliding && Math.abs(P.gsp) > 6.8 && P.animTime % 3 === 0)
       spawnParticles(P.x - P.facing * 12, P.y + 20, 1, "spray");
 
     /* --- Move along the ground --- */
@@ -880,15 +1406,16 @@ function updatePlayer(zone) {
       }
       P.syncToPath(zone);
       if (path.floorGap && (P.x > path.floorGap.x2 + 4 || P.x < path.floorGap.x1 - 4)) {
-        /* Ran along the pit floor past the gap: rejoin the surface path
-           rather than tunnelling under the hill. */
-        let rejoined = false;
+        /* Ran along the riverbed / lake floor past the gap: rejoin the
+           low route rather than tunnelling under the hill. */
+        let best = null;
         zone.playerPaths.forEach((other, otherIdx) => {
-          if (rejoined || other.floorGap) return;
+          if (other.floorGap) return;
           const hit = pathSAtX(other, P.x);
-          if (hit) { P.pathIdx = otherIdx; P.s = hit.s; P.syncToPath(zone); rejoined = true; }
+          if (hit && (!best || Math.abs(hit.y - P.y) < Math.abs(best.hit.y - P.y)))
+            best = { otherIdx, hit };
         });
-        if (rejoined) return;
+        if (best) { P.pathIdx = best.otherIdx; P.s = best.hit.s; P.syncToPath(zone); return; }
       }
       /* Crest launch: hitting a sharp convex crest at speed throws
          Pebble into the air, keeping his momentum. */
@@ -900,7 +1427,7 @@ function updatePlayer(zone) {
       let curve = ahead - behind;
       if (curve > Math.PI) curve -= Math.PI * 2;
       if (curve < -Math.PI) curve += Math.PI * 2;
-      if (Math.abs(P.gsp) > 10.5 && curve > 0.62 && Math.cos(P.angle) > 0.6) {
+      if (Math.abs(P.gsp) > 9.8 && curve > 0.62 && Math.cos(P.angle) > 0.6) {
         becomeAirborne(Math.cos(P.angle) * P.gsp, Math.sin(P.angle) * P.gsp);
         return;
       }
@@ -927,61 +1454,68 @@ function updateAir(zone, fx, fy) {
   if (P.vy >= 0) P.jumpCutAllowed = false;
 
   if (dir !== 0) {
-    P.vx += dir * PHYS.AIR_ACCEL;
     P.facing = dir;
-    if (Math.abs(P.vx) > PHYS.TOP_SPEED && Math.sign(P.vx) === dir && Math.abs(P.vx) < PHYS.MAX_SPEED)
-      P.vx -= dir * PHYS.AIR_DRAG * 4;
+    /* Air steering can build speed up to top speed, never beyond it;
+       faster air speed only comes from slopes, springs and boosts,
+       and it gently drags back towards top speed. */
+    if (P.vx * dir < PHYS.TOP_SPEED) P.vx += dir * PHYS.AIR_ACCEL;
+    else if (Math.abs(P.vx) > PHYS.TOP_SPEED) P.vx -= dir * PHYS.AIR_DRAG * 4;
   }
   P.vx = clamp(P.vx + fx, -PHYS.MAX_SPEED, PHYS.MAX_SPEED);
   P.vy += PHYS.GRAVITY + fy;
   P.vy = clamp(P.vy, -22, 17);
 
-  const prevFeet = P.y + 22;
+  /* Feet follow the current body height, so sliding off a ledge
+     onto a bridge at the same height still lands on the bridge. */
+  const prevFeet = P.y + P.halfH;
   P.x += P.vx;
   P.y += P.vy;
   P.x = clamp(P.x, 24, zone.def.length - 24);
   P.angle = angleLerp(P.angle, clamp(P.vx * 0.018, -0.35, 0.35), 0.12);
-  const feet = P.y + 22;
+  const feet = P.y + P.halfH;
 
   if (P.vy >= -0.5) {
-    /* Land on a platform (one-way: only from above). */
+    /* Land on a platform (one-way: only from above). Platforms are
+       checked before terrain so hops and bridges win over the route
+       far below them. */
     for (const plat of zone.platforms) {
-      if (plat.state === "gone") continue;
-      if (P.x > plat.x - 8 && P.x < plat.x + plat.w + 8 && prevFeet <= plat.y + 8 && feet >= plat.y) {
+      if (plat.state === "gone" || Math.abs(plat.x + plat.w / 2 - P.x) > 700) continue;
+      if (P.x > plat.x - 2 && P.x < plat.x + plat.w + 2 && prevFeet <= plat.y + 4 && feet >= plat.y) {
         landOn(zone, null, plat);
         return;
       }
     }
-    /* Land on terrain: find the shallowest surface crossed this step. */
+    /* Land on terrain: the highest route surface crossed this step.
+       The x-bin index keeps this fast in a 76,000px level, and picking
+       the highest crossed surface is what makes a fall from the high
+       route land on the mid route (then the low route) instead of
+       falling through the world. */
     let best = null;
     zone.playerPaths.forEach((path, pathIdx) => {
-      for (const seg of path.segs) {
-        if (path.floorGap && (seg.a.x < path.floorGap.x1 - 18 || seg.a.x > path.floorGap.x2 + 18)) continue;
-        if (Math.abs(Math.cos(seg.angle)) < 0.38) continue;      /* too steep to land on */
-        const minX = Math.min(seg.a.x, seg.b.x), maxX = Math.max(seg.a.x, seg.b.x);
-        if (P.x < minX - 2 || P.x > maxX + 2) continue;
-        const t = clamp((P.x - seg.a.x) / ((seg.b.x - seg.a.x) || 1), 0, 1);
-        const ySeg = seg.a.y + (seg.b.y - seg.a.y) * t;
-        if (prevFeet <= ySeg + 42 && feet >= ySeg) {
-          if (!best || ySeg < best.ySeg) best = { pathIdx, s: seg.start + seg.len * t, ySeg, angle: seg.angle };
-        }
+      if (path.floorGap && (P.x < path.floorGap.x1 - 18 || P.x > path.floorGap.x2 + 18)) return;
+      const hit = pathSAtX(path, P.x);
+      if (hit && prevFeet <= hit.y + 10 && feet >= hit.y) {
+        if (!best || hit.y < best.ySeg)
+          best = { pathIdx, s: hit.s, ySeg: hit.y, angle: hit.angle };
       }
     });
     if (best) { landOn(zone, best, null); return; }
-    /* Safety net: pushed into a hillside — pop back onto the surface. */
+    /* Safety net: pushed into a hillside — pop back onto the nearest
+       surface above the feet rather than tunnelling through a route. */
     if (P.vy > 0) {
       let rescue = null;
       zone.playerPaths.forEach((path, pathIdx) => {
         if (path.floorGap && (P.x < path.floorGap.x1 - 18 || P.x > path.floorGap.x2 + 18)) return;
         const hit = pathSAtX(path, P.x);
-        if (hit && feet > hit.y && feet - hit.y < 150 && (!rescue || hit.y > rescue.y))
+        if (hit && feet - hit.y > 26 && feet - hit.y < 150 &&
+            (!rescue || feet - hit.y < feet - rescue.y))
           rescue = { pathIdx, s: hit.s, y: hit.y };
       });
       if (rescue) { landOn(zone, { pathIdx: rescue.pathIdx, s: rescue.s, angle: 0 }, null); return; }
     }
   }
-  /* Fell into a pit with no floor. */
-  if (P.y > 860) Game.loseLife(true);
+  /* Fell into one of the signed death pits below the low route. */
+  if (P.y > 1340) Game.loseLife(true);
 }
 
 function landOn(zone, hit, plat) {
@@ -1011,25 +1545,40 @@ function landOn(zone, hit, plat) {
 /* ---------- Entities: crystals, springs, enemies, hazards ---------- */
 function updateEntities(zone) {
   const P = Player;
-  /* Snow crystals */
+  /* Snow crystals (only those near Pebble are checked — there are
+     several hundred per zone, spread over three routes). */
   for (const c of zone.crystals) {
-    if (c.taken) continue;
+    if (c.taken || Math.abs(c.x - P.x) > 90) continue;
     const dx = c.x - P.x, dy = c.y - P.y;
-    if (dx * dx + dy * dy < 34 * 34) {
+    if (dx * dx + dy * dy < 38 * 38) {
       c.taken = true;
-      Game.crystals++; Game.combo++; Game.comboTimer = 90;
+      Game.crystals++; Game.crystalsCollected++; Game.combo++; Game.comboTimer = 90;
       AudioSys.crystal(Game.combo);
       spawnParticles(c.x, c.y, 7, "sparkle");
     }
   }
   if (Game.comboTimer > 0) Game.comboTimer--; else Game.combo = 0;
 
+  /* Extra-life hearts hide in secret alcoves and on far routes. */
+  for (const h of zone.hearts) {
+    if (h.taken || Math.abs(h.x - P.x) > 90) continue;
+    const dx = h.x - P.x, dy = h.y - P.y;
+    if (dx * dx + dy * dy < 40 * 40) {
+      h.taken = true;
+      Game.lives = Math.min(99, Game.lives + 1);
+      AudioSys.checkpoint();
+      UI.toast("Extra life!");
+      UI.refreshHUD();
+      spawnParticles(h.x, h.y, 16, "sparkle");
+    }
+  }
+
   /* Dropped crystals: bounce, then can be grabbed back before fading. */
   for (let i = Game.dropped.length - 1; i >= 0; i--) {
     const d = Game.dropped[i];
     d.life--; d.age++;
     d.vy += 0.42; d.x += d.vx; d.y += d.vy;
-    const gy = zone.groundYAt(d.x);
+    const gy = zone.surfaceBelow(d.x, d.y);
     if (d.y > gy - 10) { d.y = gy - 10; d.vy *= -0.62; d.vx *= 0.82; if (Math.abs(d.vy) < 1.2) d.vy = 0; }
     if (d.age > 34) {
       const dx = d.x - P.x, dy = d.y - P.y;
@@ -1044,16 +1593,17 @@ function updateEntities(zone) {
   }
 
   /* Springs + bounce pads */
-  const launchers = zone.springs.map(s => ({ o: s, power: s.power || 16, diag: s.dir }))
-    .concat(zone.bouncePads.map(b => ({ o: b, power: b.power, diag: 0 })));
+  const launchers = [];
+  for (const s of zone.springs) if (Math.abs(s.x - P.x) < 900) launchers.push({ o: s, power: s.power || 16, diag: s.dir });
+  for (const b of zone.bouncePads) if (Math.abs(b.x - P.x) < 900) launchers.push({ o: b, power: b.power, diag: 0 });
   for (const { o, power, diag } of launchers) {
     if (o.cool > 0) o.cool--;
     if (o.anim > 0) o.anim--;
-    if (o.cool === 0 && Math.abs(P.x - o.x) < 32 && P.y + P.halfH > o.y - 48 && P.y < o.y + 6) {
+    if (o.cool === 0 && Math.abs(P.x - o.x) < 32 && P.y + P.halfH > o.y - 34 && P.y < o.y + 6) {
       o.anim = 12; o.cool = 24;
       const wasAir = P.state === "air";
       P.state = "air"; P.platform = null; P.jumpCutAllowed = false;
-      if (diag !== 0) { P.vx = diag * 12.5; P.vy = -11.5; P.facing = diag; }
+      if (diag !== 0) { P.vx = diag * 11; P.vy = -11.5; P.facing = diag; }
       else { P.vy = -power; if (!wasAir) P.vx = P.gsp; }
       AudioSys.spring();
       spawnParticles(o.x, o.y - 8, 6, "snow");
@@ -1062,6 +1612,7 @@ function updateEntities(zone) {
 
   /* Boost pads */
   for (const b of zone.boosts) {
+    if (Math.abs(b.x - P.x) > 900) continue;
     if (b.cool > 0) b.cool--;
     if (b.cool === 0 && P.state !== "air" && Math.abs(P.x - b.x) < 40 && Math.abs((P.y + P.halfH) - b.y) < 36) {
       b.cool = 40;
@@ -1073,8 +1624,18 @@ function updateEntities(zone) {
     }
   }
 
-  /* Cracking-ice bridges */
+  /* Moving platforms carry Pebble; cracking ice gives way under him. */
   for (const plat of zone.platforms) {
+    if (Math.abs(plat.x + plat.w / 2 - P.x) > 1700 && P.platform !== plat) continue;
+    if (plat.type === "moving") {
+      const off = Math.sin(Game.timer * plat.speed + plat.phase) * plat.range;
+      const nx = plat.axis === "x" ? plat.baseX + off : plat.baseX;
+      const ny = plat.axis === "y" ? plat.baseY + off : plat.baseY;
+      plat.dx = nx - plat.x; plat.dy = ny - plat.y;
+      plat.x = nx; plat.y = ny;
+      if (P.platform === plat) { P.x += plat.dx; P.y += plat.dy; }
+      continue;
+    }
     if (plat.type !== "crack") continue;
     if (plat.state === "cracking") {
       plat.timer++;
@@ -1090,13 +1651,15 @@ function updateEntities(zone) {
     }
   }
 
-  /* Snow crabs: patrol, defeated by a jump or a belly-slide. */
+  /* Snow crabs patrol every route; defeated by a jump or a belly-slide.
+     Only crabs near Pebble move, which keeps long levels smooth. */
   for (const e of zone.enemies) {
-    if (!e.alive) continue;
+    if (!e.alive || Math.abs(e.x - P.x) > 1500) continue;
     e.x += e.dir * e.speed;
     if (e.x > e.homeX + e.range) { e.x = e.homeX + e.range; e.dir = -1; }
     if (e.x < e.homeX - e.range) { e.x = e.homeX - e.range; e.dir = 1; }
-    e.y = zone.groundYAt(e.x);
+    const surf = zone.surfaceAtTier(e.tier, e.x);
+    if (surf !== null) e.y = surf;
     const dx = P.x - e.x, dy = P.y - (e.y - 20);
     if (Math.abs(dx) < 36 && Math.abs(dy) < 38) {
       const stomping = P.state === "air" && P.vy > 0.5 && P.y + 22 < e.y - 8;
@@ -1114,24 +1677,30 @@ function updateEntities(zone) {
 
   /* Ice spikes */
   for (const s of zone.spikes) {
+    if (Math.abs(s.x + s.w / 2 - P.x) > 300) continue;
     if (P.x > s.x + 4 && P.x < s.x + s.w - 4 && P.y + P.halfH > s.y - 26 && P.y < s.y) {
       Game.hurt(P.x < s.x + s.w / 2 ? -1 : 1);
     }
   }
 
-  /* Checkpoints */
+  /* Checkpoints: one at the start of every section on every route.
+     Passing one remembers that route for respawning; respawns only
+     ever move forwards, so backtracking cannot lose progress. */
   for (const cp of zone.checkpoints) {
-    if (!cp.active && P.x >= cp.x) {
-      cp.active = true;
+    if (cp.active || Math.abs(cp.x - P.x) > 52) continue;
+    if (Math.abs(P.y - (cp.y - 22)) > 130) continue;
+    cp.active = true;
+    if (cp.x + 10 >= Game.respawnX - 10) {
       Game.respawnX = cp.x + 10;
+      Game.respawnY = cp.y;
       AudioSys.checkpoint();
-      UI.toast("Checkpoint!");
+      UI.toast("Checkpoint — " + zone.def.routeNames[cp.tier] + " route");
       spawnParticles(cp.x, cp.y - 60, 12, "sparkle");
     }
   }
 
-  /* Goal beacon */
-  if (P.x >= zone.goal.x - 6 && Math.abs(P.y - (zone.goal.y - 40)) < 150) {
+  /* Goal beacon: crossing the finish on any converging route counts. */
+  if (P.x >= zone.goal.x - 6 && Math.abs(P.y - (zone.goal.y - 40)) < 250) {
     Game.completeZone();
   }
 }
@@ -1141,12 +1710,15 @@ const Camera = {
   x: 0, y: 0,
   snapToPlayer(view) {
     this.x = clamp(Player.x - view.w * 0.4, 0, Math.max(0, Game.zone.def.length - view.w));
-    this.y = clamp(Player.y - view.h * 0.58, -680, 300);
+    this.y = clamp(Player.y - view.h * 0.58, -560, 1020);
   },
   update(view) {
     const lookAhead = Player.facing * 95 + (Player.state === "air" ? Player.vx * 5 : Player.gsp * 5);
     const tx = clamp(Player.x + lookAhead - view.w * 0.44, 0, Math.max(0, Game.zone.def.length - view.w));
-    const ty = clamp(Player.y - view.h * 0.58, -680, 310);
+    /* Look a little way up or down when Pebble is launched or falling
+       between routes, so the landing route comes into view. */
+    const vyLook = Player.state === "air" ? clamp(Player.vy * 7, -90, 130) : 0;
+    const ty = clamp(Player.y + vyLook - view.h * 0.58, -560, 1030);
     this.x = lerp(this.x, tx, 0.075);
     this.y = lerp(this.y, ty, 0.06);
   },
@@ -1296,7 +1868,7 @@ function drawBackground(ctx, view, zone, time) {
       const wx = i * 310 + hash(i * 1.3) * 140;
       const sx = wx - Camera.x * 0.35;
       if (sx < -120 || sx > view.w + 120) continue;
-      const baseY = view.h * 0.86 - Camera.y * 0.2;
+      const baseY = view.h * 0.94 - Math.max(-120, Math.min(220, (Camera.y - 420) * 0.22));
       const hgt = 60 + hash(i * 2.9) * 130;
       const glow = ctx.createRadialGradient(sx, baseY - hgt / 2, 4, sx, baseY - hgt / 2, 90);
       glow.addColorStop(0, "rgba(110,230,255,0.35)"); glow.addColorStop(1, "rgba(110,230,255,0)");
@@ -1321,7 +1893,7 @@ function drawBackground(ctx, view, zone, time) {
       ctx.fillStyle = layer.col;
       ctx.globalAlpha = layer.f < 0.3 ? 0.75 : 0.9;
       ctx.beginPath();
-      const baseY = view.h * layer.base - Camera.y * layer.f * 0.55;
+      const baseY = view.h * layer.base - (Camera.y - 180) * layer.f * 0.45;
       ctx.moveTo(-30, view.h + 30);
       for (let x = -30; x <= view.w + 60; x += 30) {
         const wx = x + Camera.x * layer.f;
@@ -1340,23 +1912,28 @@ function drawTerrain(ctx, view, zone, time) {
   const colW = 12; /* chunky tile columns */
   const startX = Math.floor(Camera.x / colW) * colW - colW;
   const endX = Camera.x + view.w + colW;
+  /* Each route is a thick ice slab, so the routes below stay visible
+     and a fall reads clearly as dropping to the next route down. */
+  const slabDepth = [88, 106, 320];
   for (const path of zone.basePaths.concat(zone.floorPaths)) {
-    for (let x = startX; x < endX; x += colW) {
+    if (path.maxX < Camera.x - 40 || path.minX > Camera.x + view.w + 40) continue;
+    const depth = path.floorGap ? 96 : slabDepth[path.tier];
+    for (let x = Math.max(startX, Math.floor(path.minX / colW) * colW);
+         x < Math.min(endX, path.maxX + colW); x += colW) {
       if (path.floorGap && (x < path.floorGap.x1 - colW || x > path.floorGap.x2)) continue;
-      if (x < path.points[0].x - colW || x > path.points[path.points.length - 1].x) continue;
       const hit = pathSAtX(path, x + colW / 2);
       if (!hit) continue;
       const top = Math.round(hit.y / 6) * 6; /* stepped pixel surface */
-      /* Body with a chequered tile pattern, darker with depth */
+      if (top > bottom || top + depth < Camera.y - 60) continue;
+      const slabBottom = Math.min(bottom, top + depth);
+      /* Body with a chequered tile pattern */
       ctx.fillStyle = pal.groundDeep;
-      ctx.fillRect(x, top, colW + 0.5, bottom - top);
-      const tileRow = Math.floor(top / 24);
-      for (let ty = top + 18; ty < Math.min(bottom, top + 190); ty += 24) {
+      ctx.fillRect(x, top, colW + 0.5, slabBottom - top);
+      for (let ty = top + 18; ty < slabBottom - 8; ty += 24) {
         const checker = ((Math.floor(x / colW) + Math.floor(ty / 24)) % 2 === 0);
-        ctx.fillStyle = checker ? "rgba(255,255,255,0.07)" : "rgba(10,40,70,0.07)";
-        ctx.fillRect(x, ty, colW + 0.5, 24);
+        ctx.fillStyle = checker ? "rgba(255,255,255,0.07)" : "rgba(10,40,70,0.09)";
+        ctx.fillRect(x, ty, colW + 0.5, Math.min(24, slabBottom - ty));
       }
-      void tileRow;
       /* Snow / ice cap */
       ctx.fillStyle = pal.ground;
       ctx.fillRect(x, top, colW + 0.5, 18);
@@ -1366,18 +1943,48 @@ function drawTerrain(ctx, view, zone, time) {
       ctx.globalAlpha = 0.28;
       ctx.fillRect(x, top + 18, colW + 0.5, 5);
       ctx.globalAlpha = 1;
+      /* Dark underside + icicles on the floating routes */
+      if (path.tier < 2 || path.floorGap) {
+        ctx.fillStyle = "rgba(8,34,58,0.55)";
+        ctx.fillRect(x, slabBottom - 9, colW + 0.5, 9);
+        if (hash(x * 0.731 + path.tier * 17) > 0.62) {
+          const len = 12 + hash(x * 1.31) * 22;
+          ctx.fillStyle = "rgba(190,235,255,0.8)";
+          ctx.beginPath();
+          ctx.moveTo(x + 1, slabBottom - 2);
+          ctx.lineTo(x + colW - 1, slabBottom - 2);
+          ctx.lineTo(x + colW / 2, slabBottom + len);
+          ctx.closePath(); ctx.fill();
+        }
+      }
       /* Sparkle flecks in the ice */
-      if (hash(x * 0.37) > 0.66) {
+      if (hash(x * 0.37 + path.tier * 9) > 0.66) {
         const tw = 0.45 + 0.55 * Math.abs(Math.sin(time * 0.06 + x * 0.4));
         ctx.fillStyle = "rgba(255,255,255," + tw.toFixed(2) + ")";
         ctx.fillRect(x + 3 + hash(x) * 6, top + 8, 3, 3);
-        ctx.fillRect(x + 3 + hash(x * 2.3) * 6, top + 34 + hash(x * 1.7) * 60, 3, 3);
+        ctx.fillRect(x + 3 + hash(x * 2.3) * 6, top + 34 + hash(x * 1.7) * 40, 3, 3);
       }
+    }
+  }
+  /* Support pillars tie the high and mid slabs to the route below. */
+  for (let tier = 0; tier < 2; tier++) {
+    const step = 860, offset = tier * 430;
+    const first = Math.floor((Camera.x - offset) / step) * step + offset;
+    for (let x = first; x < Camera.x + view.w + step; x += step) {
+      const topY = zone.surfaceAtTier(tier, x + 32);
+      const botY = zone.surfaceAtTier(tier + 1, x + 32);
+      if (topY === null || botY === null) continue;
+      ctx.fillStyle = "rgba(24,72,112,0.5)";
+      ctx.fillRect(x, topY + slabDepth[tier] - 6, 64, botY - topY - slabDepth[tier] + 6);
+      ctx.fillStyle = "rgba(255,255,255,0.10)";
+      for (let y = topY + slabDepth[tier] + 26; y < botY - 12; y += 44)
+        ctx.fillRect(x + 6, y, 52, 5);
     }
   }
   /* Loops: a ribbon of pixel blocks with support struts */
   for (const l of zone.loops) {
     if (l.cx + zone.loopR < Camera.x - 60 || l.cx - zone.loopR > Camera.x + view.w + 60) continue;
+    if (l.groundY < Camera.y - 320 || l.groundY > Camera.y + view.h + 160) continue;
     ctx.strokeStyle = "rgba(20,70,110,0.55)"; ctx.lineWidth = 7;
     ctx.beginPath();
     ctx.moveTo(l.cx - zone.loopR * 0.72, l.groundY); ctx.lineTo(l.cx - zone.loopR * 0.72, l.groundY - zone.loopR * 0.72);
@@ -1393,32 +2000,55 @@ function drawTerrain(ctx, view, zone, time) {
       block(ctx, bx - 10, by - 13, 20, 4, pal.edge);
     }
   }
-  /* Ground decorations: ice shards / pines / cave crystals */
-  const decoStep = 150;
-  const first = Math.floor(Camera.x / decoStep) * decoStep;
-  for (let x = first; x < Camera.x + view.w + decoStep; x += decoStep) {
-    const h1 = hash(x * 0.913);
-    if (h1 < 0.34) continue;
-    const dx = x + h1 * 90;
-    if (zone.def.gaps.some(g => dx > g.x1 - 20 && dx < g.x2 + 20)) continue;
-    if (zone.loops.some(l => Math.abs(dx - l.cx) < zone.loopR + 26)) continue;
-    const gy = zone.groundYAt(dx);
-    if (pal.cave) {
-      const s = 0.7 + h1 * 0.8;
-      block(ctx, dx - 5 * s, gy - 34 * s, 10 * s, 34 * s, "#57c8e8");
-      block(ctx, dx - 2 * s, gy - 40 * s, 5 * s, 40 * s, "#bdf1ff");
-      block(ctx, dx + 8 * s, gy - 20 * s, 7 * s, 20 * s, "#3aa6cf");
-    } else if (h1 > 0.68) {
-      /* Snowy pine */
-      block(ctx, dx - 3, gy - 16, 6, 16, "#6b4a2f");
-      for (let tier = 0; tier < 3; tier++) {
-        const w = 38 - tier * 9, ty = gy - 20 - tier * 17;
-        for (let r = 0; r < 5; r++) block(ctx, dx - w / 2 + r * (w / 10), ty - r * 3.4, w - r * (w / 5), 4, tier === 2 && r > 2 ? "#eaf7ff" : "#1e6b57");
+  /* Tunnel arches over the low route in the caves and lake tunnel. */
+  if (pal.cave || zone.def.gimmick === "crack") {
+    const step = 720;
+    const first = Math.floor(Camera.x / step) * step;
+    for (let x = first; x < Camera.x + view.w + step; x += step) {
+      const gy = zone.surfaceAtTier(2, x + 90);
+      if (gy === null || gy < Camera.y - 80 || gy > Camera.y + view.h + 220) continue;
+      ctx.fillStyle = pal.cave ? "rgba(16,44,78,0.85)" : "rgba(70,140,185,0.75)";
+      ctx.fillRect(x, gy - 178, 34, 178);
+      ctx.fillRect(x + 146, gy - 178, 34, 178);
+      ctx.fillRect(x - 8, gy - 204, 196, 34);
+      ctx.fillStyle = "rgba(190,240,255,0.5)";
+      ctx.fillRect(x - 8, gy - 204, 196, 6);
+      for (let i = 0; i < 4; i++) {
+        const ix = x + 18 + i * 46, len = 20 + hash(x + i * 7) * 30;
+        ctx.beginPath();
+        ctx.moveTo(ix, gy - 170); ctx.lineTo(ix + 13, gy - 170);
+        ctx.lineTo(ix + 6, gy - 170 + len); ctx.closePath(); ctx.fill();
       }
-    } else {
-      block(ctx, dx - 6, gy - 22, 9, 22, "#a8dcf2");
-      block(ctx, dx - 3, gy - 30, 5, 30, "#e3f6ff");
-      block(ctx, dx + 6, gy - 14, 7, 14, "#8fcde9");
+    }
+  }
+  /* Ground decorations on every route: ice shards / pines / crystals */
+  const decoStep = 170;
+  for (let tier = 0; tier < 3; tier++) {
+    const first = Math.floor((Camera.x - tier * 57) / decoStep) * decoStep + tier * 57;
+    for (let x = first; x < Camera.x + view.w + decoStep; x += decoStep) {
+      const h1 = hash(x * 0.913 + tier * 31.7);
+      if (h1 < 0.38) continue;
+      const dx = x + h1 * 90;
+      if (zone.loops.some(l => l.tier === tier && Math.abs(dx - l.cx) < zone.loopR + 30)) continue;
+      const gy = zone.surfaceAtTier(tier, dx);
+      if (gy === null || gy < Camera.y - 90 || gy > Camera.y + view.h + 90) continue;
+      if (pal.cave) {
+        const s = 0.7 + h1 * 0.8;
+        block(ctx, dx - 5 * s, gy - 34 * s, 10 * s, 34 * s, "#57c8e8");
+        block(ctx, dx - 2 * s, gy - 40 * s, 5 * s, 40 * s, "#bdf1ff");
+        block(ctx, dx + 8 * s, gy - 20 * s, 7 * s, 20 * s, "#3aa6cf");
+      } else if (h1 > 0.7 && tier < 2) {
+        /* Snowy pine */
+        block(ctx, dx - 3, gy - 16, 6, 16, "#6b4a2f");
+        for (let t = 0; t < 3; t++) {
+          const w = 38 - t * 9, ty = gy - 20 - t * 17;
+          for (let r = 0; r < 5; r++) block(ctx, dx - w / 2 + r * (w / 10), ty - r * 3.4, w - r * (w / 5), 4, t === 2 && r > 2 ? "#eaf7ff" : "#1e6b57");
+        }
+      } else {
+        block(ctx, dx - 6, gy - 22, 9, 22, "#a8dcf2");
+        block(ctx, dx - 3, gy - 30, 5, 30, "#e3f6ff");
+        block(ctx, dx + 6, gy - 14, 7, 14, "#8fcde9");
+      }
     }
   }
 }
@@ -1468,11 +2098,64 @@ function drawEntities(ctx, view, zone, time) {
     }
   }
 
-  /* Platforms + cracking bridges */
+  /* Wooden route signs: where each route goes, and where to climb,
+     drop, slide or take care. */
+  for (const sign of zone.signs) {
+    if (!inView(sign.x) || sign.y < Camera.y - 140 || sign.y > Camera.y + view.h + 80) continue;
+    const w = Math.max(52, sign.label.length * 9.5 + 44);
+    block(ctx, sign.x - 4, sign.y - 52, 8, 52, "#5a4632");
+    ctx.fillStyle = sign.colour;
+    ctx.strokeStyle = "rgba(255,255,255,0.75)"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(sign.x - w / 2, sign.y - 86, w, 34, 7);
+    else ctx.rect(sign.x - w / 2, sign.y - 86, w, 34);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 14px 'Trebuchet MS', sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(sign.label, sign.x - 9, sign.y - 68);
+    /* Arrow showing the way the sign points */
+    const ax = sign.x + w / 2 - 17, ay = sign.y - 69;
+    ctx.beginPath();
+    if (sign.dir === "up") { ctx.moveTo(ax, ay - 10); ctx.lineTo(ax + 8, ay + 4); ctx.lineTo(ax + 3, ay + 4); ctx.lineTo(ax + 3, ay + 10); ctx.lineTo(ax - 3, ay + 10); ctx.lineTo(ax - 3, ay + 4); ctx.lineTo(ax - 8, ay + 4); }
+    else if (sign.dir === "down") { ctx.moveTo(ax, ay + 10); ctx.lineTo(ax + 8, ay - 4); ctx.lineTo(ax + 3, ay - 4); ctx.lineTo(ax + 3, ay - 10); ctx.lineTo(ax - 3, ay - 10); ctx.lineTo(ax - 3, ay - 4); ctx.lineTo(ax - 8, ay - 4); }
+    else { ctx.moveTo(ax + 10, ay); ctx.lineTo(ax - 2, ay - 8); ctx.lineTo(ax - 2, ay - 3); ctx.lineTo(ax - 10, ay - 3); ctx.lineTo(ax - 10, ay + 3); ctx.lineTo(ax - 2, ay + 3); ctx.lineTo(ax - 2, ay + 8); }
+    ctx.closePath(); ctx.fill();
+  }
+
+  /* Extra-life hearts */
+  for (const h of zone.hearts) {
+    if (h.taken || !inView(h.x) || h.y < Camera.y - 90 || h.y > Camera.y + view.h + 90) continue;
+    const bob = Math.sin(time * 0.08 + h.phase) * 5;
+    const glow = ctx.createRadialGradient(h.x, h.y + bob, 3, h.x, h.y + bob, 42);
+    glow.addColorStop(0, "rgba(255,140,170,0.55)"); glow.addColorStop(1, "rgba(255,140,170,0)");
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(h.x, h.y + bob, 42, 0, 7); ctx.fill();
+    const rows = [[-15, -12, 12], [3, -12, 12], [-18, -6, 36], [-15, 3, 30], [-9, 10, 18], [-3, 16, 6]];
+    for (const [rx, ry, w] of rows) block(ctx, h.x + rx, h.y + bob + ry, w, 8, "#ff5c7a");
+    block(ctx, h.x - 12, h.y + bob - 9, 7, 7, "#ffd3dd");
+  }
+
+  /* Platforms, cracking bridges and moving platforms */
   for (const plat of zone.platforms) {
     if (!inView(plat.x + plat.w / 2) || plat.state === "gone") continue;
+    if (plat.y < Camera.y - 150 || plat.y > Camera.y + view.h + 120) continue;
     const shakeX = plat.state === "cracking" ? Math.sin(time * 1.4) * Math.min(3, plat.timer / 22) : 0;
     const px3 = plat.x + shakeX;
+    if (plat.type === "moving") {
+      /* Chains and a warm wooden deck mark a moving platform. */
+      ctx.strokeStyle = "rgba(215,230,242,0.75)"; ctx.lineWidth = 3;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(px3 + 18, plat.y); ctx.lineTo(px3 + 18, plat.y - 150);
+      ctx.moveTo(px3 + plat.w - 18, plat.y); ctx.lineTo(px3 + plat.w - 18, plat.y - 150);
+      ctx.stroke(); ctx.setLineDash([]);
+      for (let x = 0; x < plat.w; x += 18) {
+        block(ctx, px3 + x, plat.y, 18, 15, "#8a5a33");
+        block(ctx, px3 + x, plat.y, 18, 6, "#ffd166");
+      }
+      block(ctx, px3 + 8, plat.y + 15, plat.w - 16, 6, "#5a4632");
+      continue;
+    }
     for (let x = 0; x < plat.w; x += 18) {
       block(ctx, px3 + x, plat.y, 18, 15, pal.groundDeep);
       block(ctx, px3 + x, plat.y, 18, 6, pal.edge);
@@ -1541,7 +2224,7 @@ function drawEntities(ctx, view, zone, time) {
 
   /* Crystals */
   for (const c of zone.crystals) {
-    if (c.taken || !inView(c.x)) continue;
+    if (c.taken || !inView(c.x) || c.y < Camera.y - 70 || c.y > Camera.y + view.h + 70) continue;
     const bob = Math.sin(time * 0.07 + c.phase * 2) * 4;
     const glow = ctx.createRadialGradient(c.x, c.y + bob, 2, c.x, c.y + bob, 30);
     glow.addColorStop(0, "rgba(120,235,255,0.5)"); glow.addColorStop(1, "rgba(120,235,255,0)");
@@ -1608,7 +2291,7 @@ function drawEntities(ctx, view, zone, time) {
 
   /* Snow crabs */
   for (const e of zone.enemies) {
-    if (e.alive && inView(e.x)) drawCrab(ctx, e, time);
+    if (e.alive && inView(e.x) && e.y > Camera.y - 90 && e.y < Camera.y + view.h + 90) drawCrab(ctx, e, time);
   }
 }
 
@@ -1775,8 +2458,8 @@ function render(ctx, view, time) {
   ctx.restore();
   /* Speed lines at full tilt */
   const spd = Player.speed();
-  if (Game.screen === "playing" && spd > 11) {
-    ctx.strokeStyle = "rgba(255,255,255," + Math.min(0.5, (spd - 11) * 0.09).toFixed(2) + ")";
+  if (Game.screen === "playing" && spd > 9.5) {
+    ctx.strokeStyle = "rgba(255,255,255," + Math.min(0.5, (spd - 9.5) * 0.11).toFixed(2) + ")";
     ctx.lineWidth = 2.4; ctx.lineCap = "round";
     for (let i = 0; i < 12; i++) {
       const ly = hash(i * 7.3 + Math.floor(time / 3)) * view.h;
@@ -1842,13 +2525,20 @@ const UI = {
       $(id).classList.toggle("hidden", id !== screenId);
     const inGame = screenId === null || screenId === "screen-pause";
     $("hud").classList.toggle("hidden", !inGame);
+    $("progress-wrap").classList.toggle("hidden", !inGame);
     $("controls").classList.toggle("hidden", screenId !== null);
   },
   refreshHUD() {
     $("hud-crystals").textContent = Game.crystals;
     $("hud-lives").textContent = Math.max(0, Game.lives);
-    $("hud-time").textContent = formatTime(Game.timer);
+    $("hud-time-value").textContent = formatTime(Game.timer);
     $("hud-zone").textContent = Game.zone.def.name;
+    /* Progress to the beacon + which of the three routes Pebble is on. */
+    const pct = Math.max(0, Math.min(100, (Player.x / Game.zone.goal.x) * 100));
+    $("progress-fill").style.width = pct.toFixed(1) + "%";
+    $("progress-pct").textContent = Math.floor(pct) + "%";
+    const tier = Game.zone.routeAt(Player.y + 22);
+    $("route-label").textContent = TIER_NAMES[tier].toUpperCase() + " ROUTE";
   },
   buildZoneCards() {
     const grid = $("zone-grid");
@@ -1861,7 +2551,9 @@ const UI = {
         '<div class="znum">Zone ' + (i + 1) + "</div>" +
         '<div class="zname">' + (locked ? "Locked" : def.name) + "</div>" +
         '<div class="zdesc">' + (locked ? "Finish the zone before this one to unlock it." : def.desc) + "</div>" +
-        '<div class="zbest">' + (Game.bestTimes[i] ? "Best time " + formatTime(Game.bestTimes[i]) : (locked ? "" : "Not finished yet")) + "</div>";
+        '<div class="zbest">' + (Game.bestTimes[i]
+          ? "Best time " + formatTime(Game.bestTimes[i]) + " · " + Game.bestCrystalPct[i] + "% crystals"
+          : (locked ? "" : "Not finished yet — allow 2-4 minutes")) + "</div>";
       if (!locked) btn.addEventListener("click", () => { AudioSys.init(); Game.startZone(i, true); });
       grid.appendChild(btn);
     });
@@ -1872,11 +2564,12 @@ const Game = {
   screen: "title",           // title | zones | playing | paused | complete | gameover | ending
   zoneIndex: 0,
   zone: buildZone(ZONE_DEFS[0]),
-  crystals: 0, lives: 3, timer: 0,
+  crystals: 0, crystalsCollected: 0, lives: 3, timer: 0,
   combo: 0, comboTimer: 0,
-  dropped: [], shake: 0, respawnX: 140,
+  dropped: [], shake: 0, respawnX: 140, respawnY: TIER_Y[1], deaths: 0,
   unlocked: [true, false, false],   // progress for this session
   bestTimes: [null, null, null],
+  bestCrystalPct: [0, 0, 0],
   totalCrystals: 0, lastZoneCrystals: 0, lastZoneTime: 0,
   view: { w: 960, h: 540 },
 
@@ -1884,10 +2577,10 @@ const Game = {
     this.zoneIndex = index;
     this.zone = buildZone(ZONE_DEFS[index]);
     AudioSys.zone = index; AudioSys.step = 0;
-    this.crystals = 0; this.timer = 0; this.dropped = []; this.shake = 0;
-    this.combo = 0; this.respawnX = 140;
+    this.crystals = 0; this.crystalsCollected = 0; this.timer = 0; this.dropped = []; this.shake = 0;
+    this.combo = 0; this.respawnX = 140; this.respawnY = TIER_Y[1]; this.deaths = 0;
     if (freshLives) this.lives = 3;
-    Player.reset(140, this.zone);
+    Player.reset(140, this.zone, TIER_Y[1]);
     Player.invincible = 0;
     Camera.snapToPlayer(this.view);
     this.screen = "playing";
@@ -1925,6 +2618,7 @@ const Game = {
 
   loseLife(fellInPit) {
     if (this.screen !== "playing") return;
+    this.deaths++;
     this.lives--;
     this.shake = 7;
     this.dropped = [];
@@ -1937,7 +2631,7 @@ const Game = {
     }
     if (fellInPit) UI.toast("Mind the gap!");
     else if (this.lives === 1) UI.toast("Last life — careful!");
-    Player.reset(this.respawnX, this.zone);
+    Player.reset(this.respawnX, this.zone, this.respawnY);
     Camera.snapToPlayer(this.view);
   },
 
@@ -1946,19 +2640,26 @@ const Game = {
     this.screen = "complete";
     AudioSys.goal();
     spawnParticles(this.zone.goal.x, this.zone.goal.y - 138, 40, "sparkle");
-    this.lastZoneCrystals = this.crystals;
+    this.lastZoneCrystals = this.crystalsCollected;
     this.lastZoneTime = this.timer;
-    this.totalCrystals += this.crystals;
+    this.totalCrystals += this.crystalsCollected;
     if (!this.bestTimes[this.zoneIndex] || this.timer < this.bestTimes[this.zoneIndex])
       this.bestTimes[this.zoneIndex] = this.timer;
+    const pct = Math.round((this.crystalsCollected / Math.max(1, this.zone.totalCrystals)) * 100);
+    if (pct > this.bestCrystalPct[this.zoneIndex]) this.bestCrystalPct[this.zoneIndex] = pct;
     const isLast = this.zoneIndex >= ZONE_DEFS.length - 1;
     if (!isLast) this.unlocked[this.zoneIndex + 1] = true;
     $("complete-title").textContent = isLast ? "Summit beacon lit!" : "Beacon lit!";
     $("complete-sub").textContent = this.zone.def.name + " complete" +
       (isLast ? " — that was the last beacon." : " — " + ZONE_DEFS[this.zoneIndex + 1].name + " is now unlocked.");
     $("complete-time").textContent = formatTime(this.timer);
-    $("complete-crystals").textContent = this.crystals + " / " + this.zone.totalCrystals;
+    $("complete-crystals").textContent = this.crystalsCollected + " / " + this.zone.totalCrystals;
+    $("complete-percent").textContent = pct + "%";
     $("complete-best").textContent = formatTime(this.bestTimes[this.zoneIndex]);
+    $("complete-route-note").textContent = pct >= 28
+      ? "Superb exploring — that is a big share of everything all three routes hide."
+      : "That is " + pct + "% of the crystals hidden across all three routes. Try the " +
+        this.zone.def.routeNames.map(n => n.toLowerCase()).join(", ") + " next time.";
     $("btn-next").textContent = isLast ? "See the ending" : "Next zone";
     UI.show("screen-complete");
   },
@@ -1966,7 +2667,13 @@ const Game = {
   togglePause() {
     if (this.screen === "playing") {
       this.screen = "paused";
-      $("pause-zone-name").textContent = this.zone.def.name;
+      $("pause-zone-name").textContent = this.zone.def.name + " — " +
+        this.zone.def.routeNames.join(" · ");
+      $("pause-time").textContent = formatTime(this.timer);
+      $("pause-progress").textContent =
+        Math.floor(Math.max(0, Math.min(100, (Player.x / this.zone.goal.x) * 100))) + "%";
+      $("pause-route").textContent = TIER_NAMES[this.zone.routeAt(Player.y + 22)];
+      $("pause-crystals").textContent = this.crystals + " / " + this.zone.totalCrystals;
       UI.show("screen-pause");
     } else if (this.screen === "paused") {
       this.screen = "playing";
@@ -1983,7 +2690,7 @@ const Game = {
     this.screen = "title";
     this.zoneIndex = 0;
     this.zone = buildZone(ZONE_DEFS[0]);
-    Player.reset(165, this.zone); /* visible beside the title panel */
+    Player.reset(165, this.zone, TIER_Y[1]); /* visible beside the title panel */
     Player.invincible = 0;
     Camera.snapToPlayer(this.view);
     UI.show("screen-title");
@@ -2017,7 +2724,7 @@ function wireUI() {
       $("ending-time").textContent = formatTime(Game.lastZoneTime);
       UI.show("screen-ending");
       /* Show the summit under the aurora behind the ending panel. */
-      Player.reset(Game.zone.goal.x - 130, Game.zone);
+      Player.reset(Game.zone.goal.x - 130, Game.zone, TIER_Y[1]);
       Player.invincible = 0;
       Camera.snapToPlayer(Game.view);
     } else {
