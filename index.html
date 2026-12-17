@@ -8,13 +8,13 @@
 <title>Pebble The Penguin</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #06182b; }
+  html, body { margin: 0; height: 100%; height: 100dvh; overflow: hidden; background: #06182b; }
   body {
     font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
     color: #eef7ff; touch-action: none; user-select: none; -webkit-user-select: none;
     overscroll-behavior: none;
   }
-  #wrap { position: fixed; inset: 0; overflow: hidden; background: #06182b; }
+  #wrap { position: fixed; inset: 0; height: 100dvh; overflow: hidden; background: #06182b; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; }
 
   /* ---------- HUD ---------- */
@@ -34,7 +34,7 @@
   .pill .gem { color: #7fe7ff; text-shadow: 0 0 8px rgba(110,230,255,.95); }
   .pill .heart { color: #ff8fa3; }
   #hud-zone { font-size: 13px; font-weight: 600; opacity: .95; padding-top: 8px; }
-  /* The timer is deliberately big: every zone is a 2-4 minute run. */
+  /* The timer is deliberately big: every zone is about a 1:30 run. */
   #hud-time {
     font-size: 24px; font-variant-numeric: tabular-nums; letter-spacing: .04em;
     padding: 5px 18px 7px; color: #fff;
@@ -77,6 +77,29 @@
     opacity: 0; transition: opacity .25s; pointer-events: none; white-space: nowrap;
   }
   #toast.show { opacity: 1; }
+  /* In-game teaching teaching bar (charge-dash etc.), above the touch buttons */
+  #teach-bar {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: calc(112px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    z-index: 6; max-width: min(92vw, 560px); text-align: center;
+    background: linear-gradient(180deg, rgba(120, 58, 6, .92), rgba(74, 34, 4, .92));
+    border: 2px solid rgba(255, 205, 140, .9); border-radius: 16px;
+    padding: 10px 18px; font-weight: 800; font-size: clamp(15px, 2.6vw, 19px);
+    line-height: 1.3; color: #fff3e0; pointer-events: none;
+    box-shadow: 0 8px 26px rgba(0,0,0,.45);
+    opacity: 0; transition: opacity .2s;
+  }
+  #teach-bar.show { opacity: 1; }
+  #teach-bar b { color: #ffd166; }
+  @media (max-height: 420px) { #teach-bar { bottom: calc(96px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); padding: 7px 14px; } }
+  .tbtn.hint-pulse { outline: 4px solid #ffd166; outline-offset: 3px; animation: hint-pulse .55s ease-in-out infinite alternate; }
+  @keyframes hint-pulse { from { transform: scale(1); } to { transform: scale(1.13); } }
+  @media (prefers-reduced-motion: reduce) { .tbtn.hint-pulse { animation: none; } }
+  .dash-steps { display: flex; gap: 7px; justify-content: center; flex-wrap: wrap; margin: 8px 0 2px; }
+  .dash-steps span {
+    background: rgba(255, 154, 60, .2); border: 1.5px solid rgba(255, 205, 140, .75);
+    border-radius: 999px; padding: 4px 12px; font-weight: 800; color: #ffe2b0; white-space: nowrap;
+  }
   #rotate-hint {
     position: absolute; top: 146px; left: 50%; transform: translateX(-50%); z-index: 6;
     background: rgba(6, 28, 48, .7); border-radius: 999px; padding: 6px 14px;
@@ -104,7 +127,7 @@
   }
   .tbtn.dir { width: 74px; height: 74px; font-size: 30px; }
   .tbtn.act { width: 84px; height: 84px; font-size: 15px; letter-spacing: .04em; }
-  .tbtn.slide-btn { width: 72px; height: 72px; font-size: 13px; margin-bottom: 6px; }
+  .tbtn.slide-btn { width: 72px; height: 72px; font-size: 12px; line-height: 1.15; margin-bottom: 6px; }
   .tbtn.held { background: radial-gradient(circle at 35% 30%, rgba(255, 220, 150, .9), rgba(230, 110, 30, .8)); border-color: #ffe2b0; transform: scale(.93); }
   #btn-jump { background: radial-gradient(circle at 35% 30%, rgba(255, 190, 100, .8), rgba(225, 105, 25, .72)); border-color: rgba(255, 220, 170, .85); }
   #btn-slide { background: radial-gradient(circle at 35% 30%, rgba(110, 240, 225, .65), rgba(15, 130, 140, .68)); border-color: rgba(170, 250, 240, .8); }
@@ -119,8 +142,12 @@
   /* ---------- Screens ---------- */
   .screen {
     position: absolute; inset: 0; z-index: 10; display: flex;
-    align-items: center; justify-content: center; padding: 16px;
+    align-items: center; justify-content: center;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px))
+             calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)))
+             calc(12px + env(safe-area-inset-left, 0px));
     background: linear-gradient(180deg, rgba(4, 18, 34, .18), rgba(4, 18, 34, .45));
+    touch-action: pan-y;
   }
   .hidden { display: none !important; }
   .panel {
@@ -129,8 +156,14 @@
     border-radius: 22px; padding: 22px 26px; max-width: 640px; width: 100%;
     text-align: center; backdrop-filter: blur(6px);
     box-shadow: 0 18px 50px rgba(0,0,0,.5), 0 0 44px rgba(80, 200, 255, .28), inset 0 1px 0 rgba(255,255,255,.22);
-    max-height: calc(100% - 8px); overflow-y: auto;
+    max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
+    touch-action: pan-y; -webkit-overflow-scrolling: touch;
+    display: flex; flex-direction: column; align-items: center;
   }
+  .panel > * { flex: none; max-width: 100%; }
+  /* The main action is always fully visible and tappable: it sticks to
+     the bottom of the panel even if the text above needs to scroll. */
+  .panel .big-btn { position: sticky; bottom: 0; z-index: 2; }
   h1.game-title {
     margin: 0; font-size: clamp(44px, 10vw, 72px); letter-spacing: .01em; line-height: 1.04;
     background: linear-gradient(180deg, #ffffff 22%, #bdf1ff 52%, #4fc3f2 78%, #2a7fd4);
@@ -149,15 +182,16 @@
   }
   .howto b { color: #ffd9a8; }
   .big-btn {
-    display: inline-block; min-height: 52px; padding: 13px 34px; margin: 4px;
+    display: inline-block; min-height: 64px; min-width: min(340px, 86vw);
+    padding: 16px 38px; margin: 6px 4px; touch-action: manipulation;
     border: none; border-radius: 999px; cursor: pointer; font-family: inherit;
-    font-size: 19px; font-weight: 800; letter-spacing: .03em; color: #33200a;
+    font-size: 22px; font-weight: 800; letter-spacing: .03em; color: #33200a;
     background: linear-gradient(180deg, #ffc46b, #ff9a3c);
     box-shadow: 0 5px 0 #b35f14, 0 10px 22px rgba(0,0,0,.4);
   }
   .big-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #b35f14; }
   .ghost-btn {
-    display: inline-block; min-height: 48px; padding: 11px 24px; margin: 4px;
+    display: inline-block; min-height: 54px; padding: 13px 26px; margin: 4px; touch-action: manipulation;
     border: 2px solid rgba(160,225,255,.55); border-radius: 999px; cursor: pointer;
     font-family: inherit; font-size: 16px; font-weight: 700; color: #e8f6ff;
     background: rgba(20, 70, 110, .55);
@@ -188,6 +222,29 @@
   .stat .k { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #8fe3ff; }
   .keys-note { margin-top: 12px; font-size: 12.5px; color: #9fc6de; }
   @media (max-width: 640px) { #hud-zone { display: none; } .pill { font-size: 14px; padding: 5px 11px; } }
+  @media (max-width: 640px) {
+    .panel { padding: 16px 16px 14px; border-radius: 18px; }
+    h1.game-title { font-size: clamp(34px, 11vw, 52px); }
+    .story { font-size: 14px; margin-bottom: 10px; }
+    .howto { font-size: 13px; padding: 9px 12px; margin-bottom: 12px; }
+    .zone-grid { gap: 9px; width: 100%; }
+    .zone-card { min-height: 0; padding: 12px 12px; }
+    .zone-card .zdesc { font-size: 12.5px; }
+    .stat-row { gap: 16px; margin: 10px 0 12px; }
+    .stat .v { font-size: 24px; }
+  }
+  @media (max-height: 700px) {
+    .panel { padding: 14px 20px 12px; }
+    h1.game-title { font-size: clamp(32px, 8vh, 52px); }
+    .subtitle { margin: 2px 0 6px; font-size: 14px; }
+    .story { display: none; }
+    .howto { font-size: 12.5px; line-height: 1.45; padding: 8px 14px; margin-bottom: 10px; }
+    .keys-note { display: none; }
+    .zone-card { min-height: 0; padding: 11px; }
+    .zone-card .zname { font-size: 18px; }
+    h2.screen-title { font-size: 27px; }
+    .screen-sub { margin-bottom: 10px; font-size: 14px; }
+  }
   @media (max-height: 500px) {
     .panel { padding: 12px 20px; }
     h1.game-title { font-size: 38px; }
@@ -195,7 +252,10 @@
     .story { display: none; }
     .howto { font-size: 12px; line-height: 1.45; padding: 8px 14px; margin-bottom: 10px; }
     .keys-note { display: none; }
-    .zone-card { min-height: 96px; padding: 10px; }
+    .zone-card { min-height: 0; padding: 9px; }
+    .zone-card .zdesc { display: none; }
+    .big-btn { min-height: 56px; padding: 12px 30px; font-size: 20px; }
+    .ghost-btn { min-height: 48px; padding: 10px 20px; }
     h2.screen-title { font-size: 26px; }
     .screen-sub { margin-bottom: 10px; }
   }
@@ -221,6 +281,7 @@
     <div id="progress-pct">0%</div>
   </div>
   <div id="toast"></div>
+  <div id="teach-bar" role="status"></div>
   <div id="rotate-hint">Turn your phone sideways for the best view</div>
 
   <!-- Touch controls -->
@@ -230,7 +291,7 @@
       <button class="tbtn dir" id="btn-right" aria-label="Move right">&#9654;</button>
     </div>
     <div class="pad">
-      <button class="tbtn act slide-btn" id="btn-slide" aria-label="Slide">SLIDE</button>
+      <button class="tbtn act slide-btn" id="btn-slide" aria-label="Slide or charge dash">SLIDE<br>DASH</button>
       <button class="tbtn act" id="btn-jump" aria-label="Jump">JUMP</button>
     </div>
   </div>
@@ -243,12 +304,12 @@
       <p class="story">The ice shelf is melting and the aurora beacons have gone dark. Pebble the penguin must race across the shelf, through the crystal caves and up the summit to relight them before the long night.</p>
       <div class="howto">
         <b>Run:</b> hold the arrow buttons &nbsp; <b>Jump:</b> tap JUMP (hold for higher)<br>
-        <b>Belly-slide:</b> tap SLIDE while running — brilliant downhill<br>
-        <b>Charge-dash:</b> hold SLIDE when stopped, tap JUMP to charge, let go of SLIDE to launch<br>
+        <b>Belly-slide:</b> tap SLIDE while running — brilliant downhill, and it smashes crabs<br>
+        <b>Charge-dash</b> (your fastest start — the game will teach you on screen):
+        <span class="dash-steps"><span>1. Stop, HOLD SLIDE</span><span>2. TAP JUMP to charge</span><span>3. LET GO = launch!</span></span>
         Every zone has <b>three routes</b> — high, middle and low — and takes
-        <b>2 to 4 minutes</b> to finish. Follow the wooden signs: bounce pads climb
-        to a higher route, gaps drop you to a lower one. Falling usually just
-        changes your route. Watch for secret alcoves and crystal caches!
+        <b>about 1 minute 30</b> to finish. Follow the big wooden arrow signs
+        (HIGH / MID / LOW ROUTE — the green flags are checkpoints).
       </div>
       <button class="big-btn" id="btn-play">Tap to play</button>
       <p class="keys-note">Keyboard: arrow keys or A/D to run, Space to jump, Down or S to slide, P to pause.</p>
@@ -259,7 +320,7 @@
   <div class="screen hidden" id="screen-zones">
     <div class="panel">
       <h2 class="screen-title">Choose a zone</h2>
-      <p class="screen-sub">Three long zones, three routes through each. Finish a zone to unlock the next one.</p>
+      <p class="screen-sub">Three zones, three routes through each — about 1 minute 30 a run. Finish a zone to unlock the next one.</p>
       <div class="zone-grid" id="zone-grid"></div>
       <button class="ghost-btn" id="btn-zones-back">Back</button>
     </div>
@@ -270,6 +331,10 @@
     <div class="panel">
       <h2 class="screen-title">Paused</h2>
       <p class="screen-sub" id="pause-zone-name">Ice Shelf</p>
+      <div class="howto" style="margin-bottom:12px">
+        <b>Charge-dash:</b> stop, <b>hold SLIDE</b>, <b>tap JUMP</b> to charge, <b>let go of SLIDE</b> to launch.
+        Holding SLIDE on its own also charges, just slower. Tap SLIDE while running to belly-slide.
+      </div>
       <div class="stat-row">
         <div class="stat"><div class="v" id="pause-time">0:00.0</div><div class="k">Time</div></div>
         <div class="stat"><div class="v" id="pause-progress">0%</div><div class="k">To beacon</div></div>
@@ -343,31 +408,31 @@
      9. Main loop           (main.js) — fixed timestep, 60 updates/sec
 
    Units: positions are in pixels. Speeds are pixels per update
-   (one update = 1/60 second), so a top speed of 10.5 means
-   10.5 x 60 = 630 pixels per second.
+   (one update = 1/60 second), so a top speed of 9.9 means
+   9.9 x 60 = 594 pixels per second.
    ===================================================================== */
 
 /* ================= 1. PHYSICS CONSTANTS =================
    Tweak these to change how the game feels. They all live here. */
 const PHYS = {
-  ACCEL:        0.12,   // ground acceleration when holding a direction
-  DECEL:        0.36,   // braking force when holding the opposite direction
-  FRICTION:     0.10,   // ground friction when no direction is held
-  TOP_SPEED:    8.2,    // fastest Pebble can run under his own power (~490 px/sec)
-  MAX_SPEED:    13.0,   // absolute cap (slopes, boost pads, charge-dash)
-  SLOPE_FACTOR: 0.13,   // gravity along a slope: speeds you up downhill, slows you uphill
-  SLIDE_FRICTION: 0.020,// belly-slide friction — much lower, so slides keep their speed
-  SLIDE_SLOPE:  0.23,   // slope pull while sliding (stronger, so downhill slides fly)
-  AIR_ACCEL:    0.18,   // steering force in the air
-  AIR_DRAG:     0.012,  // gentle air resistance above top speed
+  ACCEL:        0.26,   // ground acceleration when holding a direction (snappy: top speed in under a second)
+  DECEL:        0.44,   // braking force when holding the opposite direction
+  FRICTION:     0.07,   // ground friction when no direction is held (ice keeps you gliding)
+  TOP_SPEED:    11.4,   // fastest Pebble can run under his own power (~685 px/sec)
+  MAX_SPEED:    16.5,   // absolute cap (slopes, boost pads, charge-dash)
+  SLOPE_FACTOR: 0.17,   // gravity along a slope: speeds you up downhill, slows you uphill
+  SLIDE_FRICTION: 0.008,// belly-slide friction — barely any, so a slide keeps (and builds) its speed
+  SLIDE_SLOPE:  0.35,   // slope pull while sliding (much stronger, so downhill slides really fly)
+  AIR_ACCEL:    0.28,   // steering force in the air
+  AIR_DRAG:     0.008,  // gentle air resistance above top speed
   GRAVITY:      0.55,   // downward pull in the air
   JUMP_POWER:   12.8,   // jump strength (height is roughly power^2 / (2 x gravity))
   JUMP_CUT:     5.0,    // releasing jump early caps upward speed at this (short hop)
   LOOP_GRAVITY: 0.14,   // gravity felt while running round a loop (kept gentle so loops feel great)
   LOOP_MIN_SPEED: 5.5,  // slowest entry speed that still gets round the loop
-  BOOST_SPEED:  10.8,   // speed a boost pad sets you to
-  CHARGE_BASE:  8.0,    // charge-dash launch speed with no extra taps
-  CHARGE_PER_TAP: 1.2,  // extra launch speed per jump tap while charging
+  BOOST_SPEED:  14.2,   // speed a boost pad sets you to
+  CHARGE_BASE:  11.9,   // charge-dash launch speed with a single charge pip (already faster than running)
+  CHARGE_PER_TAP: 1.0, // extra launch speed per extra charge pip (tapping JUMP charges fastest)
   CHARGE_MAX:   6,      // maximum charge taps
   COYOTE_FRAMES: 6,     // grace period to still jump just after running off an edge
   BUFFER_FRAMES: 6,     // how early a jump press is remembered before landing
@@ -506,7 +571,7 @@ const Input = {
         this.syncButtons();
       }
     });
-    document.addEventListener("touchmove", e => e.preventDefault(), { passive: false });
+    document.addEventListener("touchmove", e => { if (e.target.closest && e.target.closest(".panel")) return; e.preventDefault(); }, { passive: false });
     document.addEventListener("gesturestart", e => e.preventDefault());
   },
   syncButtons() {
@@ -534,10 +599,11 @@ const Input = {
    from a high route lands on the route below instead of killing you.
    Only a few clearly signed pits are genuine death pits.
 
-   A zone is 76,000px long. At Pebble's top running speed (8.2px per
-   update = ~490px/sec) even a clean, fast run takes well over two
-   minutes; a first run exploring the routes takes roughly 3-4 minutes.
-   The timer and progress bar in the HUD let you check that as you play.
+   A zone is 56,000px long: 14 sections, each a different template
+   (no repeats in a zone), so nothing feels recycled. At Pebble's top
+   running speed (11.4px per update = ~685px/sec) a normal run that
+   explores a route takes about 1 minute 30; the timer and progress
+   bar in the HUD let you check that as you play.
 
    Terrain is a smooth path sampled from control points. Pebble runs
    along the path itself (arc-length position + segment angle), which
@@ -546,8 +612,10 @@ const Input = {
 
    Levels are built by a seeded generator from section templates
    (hills, bridges, spring towers, gauntlets, chutes, crossings,
-   gimmick sections, climbs, crumbling platforms, speed straights),
-   rotated and re-tiered per zone so the three zones play differently
+   gimmick sections, climbs, crumbling platforms, speed straights,
+   spring yards, treasure caches, zigzags) dealt from a shuffled deck
+   per zone, with rolled hazard/crystal placement in every section,
+   so the three zones — and consecutive sections — play differently
    while every route stays completable by construction:
      - jumpable gaps are at most ~300px (a full-speed jump covers ~360px)
      - wider gaps always have platforms, a bridge or a moving platform
@@ -557,32 +625,32 @@ const Input = {
    at build time, so the generator only has to think in (route, x). */
 const TIER_Y = [175, 525, 875];                 // high, mid, low route heights
 const TIER_NAMES = ["High", "Mid", "Low"];
-const SECTION_W = 4000, SECTIONS = 19;          // 19 sections x 4,000px = 76,000px
+const SECTION_W = 4000, SECTIONS = 14;          // 14 sections x 4,000px = 56,000px (~1:30 a run)
 
 const ZONE_DEFS = [
   {
     name: "Ice Shelf",
-    desc: "High ice bridges and loop chains, a cracking-ice middle route, and a frozen-lake tunnel below. Three routes, about 3 minutes, longer if you explore.",
-    length: 76000, goalX: 74200, seed: 1103, gimmick: "crack",
+    desc: "High ice bridges and loop chains, a cracking-ice middle route, and a frozen-lake tunnel below. Three routes, about 1 minute 30, longer if you explore.",
+    length: 56000, goalX: 54200, seed: 1103, gimmick: "crack",
     routeNames: ["Ice bridges", "The shelf", "Lake tunnel"],
-    palette: { skyTop: "#1758b8", skyMid: "#35a3e0", skyBot: "#ffd9a3", far: "#a5dcf5", mid: "#5fb2dd",
-               ground: "#eaf7ff", groundDeep: "#4f96c4", edge: "#ffffff", accent: "#ffb37a", aurora: 0.55, cave: false, night: false },
+    palette: { skyTop: "#0b4fd6", skyMid: "#00a8e8", skyBot: "#ffb347", far: "#7fe7ff", mid: "#ff9e64",
+               ground: "#f4fbff", groundDeep: "#1976c9", edge: "#ffffff", accent: "#ff7a45", aurora: 0.55, cave: false, night: false },
   },
   {
     name: "Crystal Caves",
-    desc: "Glowing crystal ledges above, mine paths in the middle, and an underground river with currents below. Three routes, about 3 minutes, longer if you explore.",
-    length: 76000, goalX: 74200, seed: 2707, gimmick: "current",
+    desc: "Glowing crystal ledges above, mine paths in the middle, and an underground river with currents below. Three routes, about 1 minute 30, longer if you explore.",
+    length: 56000, goalX: 54200, seed: 2707, gimmick: "current",
     routeNames: ["Crystal ledges", "Mine paths", "The river"],
-    palette: { skyTop: "#120a38", skyMid: "#1e2c66", skyBot: "#0f6472", far: "#1e3868", mid: "#2a5a82",
-               ground: "#4a86ad", groundDeep: "#1a3d63", edge: "#aef1ff", accent: "#c792ff", aurora: 0, cave: true, night: true },
+    palette: { skyTop: "#1b0640", skyMid: "#3b1470", skyBot: "#008f8a", far: "#2a1a6e", mid: "#0e7c86",
+               ground: "#7dd7f0", groundDeep: "#263b8f", edge: "#aef1ff", accent: "#ff5fd2", aurora: 0, cave: true, night: true },
   },
   {
     name: "Aurora Summit",
-    desc: "An exposed windy ridge above, sheltered cliff-face paths in the middle, and deep snow gullies below. Three routes, about 3 minutes, longer if you explore.",
-    length: 76000, goalX: 74200, seed: 4099, gimmick: "wind",
+    desc: "An exposed windy ridge above, sheltered cliff-face paths in the middle, and deep snow gullies below. Three routes, about 1 minute 30, longer if you explore.",
+    length: 56000, goalX: 54200, seed: 4099, gimmick: "wind",
     routeNames: ["Windy ridge", "Cliff paths", "Snow gullies"],
-    palette: { skyTop: "#060a33", skyMid: "#232a73", skyBot: "#7a4a9e", far: "#364c88", mid: "#5d7fa8",
-               ground: "#eef7ff", groundDeep: "#5d84b5", edge: "#ffffff", accent: "#7dffc4", aurora: 1.15, cave: false, night: true },
+    palette: { skyTop: "#050633", skyMid: "#3b1d8f", skyBot: "#ff5e8a", far: "#4a3aff", mid: "#00bfa6",
+               ground: "#ffffff", groundDeep: "#3a6fd8", edge: "#ffffff", accent: "#52ffa8", aurora: 1.3, cave: false, night: true },
   },
 ];
 
@@ -613,7 +681,7 @@ function tierHeightAt(points, x) {
 
 /* Turn a list of points into a path with arc lengths + segment angles.
    Also builds an x-bin index (one entry per 14px) so "what is the
-   surface at this x?" is O(1) even in a 76,000px level. Where several
+   surface at this x?" is O(1) even in a 56,000px level. Where several
    shallow segments share an x (the top and bottom of a loop), the bin
    keeps the lowest one — the running surface you land on. */
 function makePath(points, tier, kind) {
@@ -670,17 +738,23 @@ function buildZone(def) {
   const jit = (amt) => Math.round((rng() * 2 - 1) * amt);
 
   /* Loops sit on a different route each time, so every route gets one. */
-  const loopPlan = [[2, 1], [5, 0], [8, 2], [11, 1], [14, 0], [16, 2]]
+  const loopPlan = [[2, 1], [4, 0], [6, 2], [8, 1], [10, 0], [11, 2]]
     .map(([s, t]) => ({ section: s, tier: (t + zoneIdx) % 3, cx: s * SECTION_W + 2100 }));
 
-  /* --- Route control points: a seeded random walk of hills --- */
+  /* --- Route control points: a seeded random walk of hills.
+         Hilliness varies by zone (flatter cave ledges, steeper summit)
+         and by section (some sections are flat speed straights, some
+         are proper hill country), so the ground itself changes feel. --- */
+  const zoneAmp = [1, 0.82, 1.14][zoneIdx];
+  const sectionAmp = Array.from({ length: SECTIONS }, () => 0.5 + rng() * 0.8);
   const tierPoints = TIER_Y.map((base, tier) => {
-    const amp = [58, 68, 48][tier], step = [34, 40, 30][tier];
+    const amp = [58, 68, 48][tier] * zoneAmp, step = [34, 40, 30][tier] * zoneAmp;
     const pts = [];
     let y = base;
     for (let x = 0; x <= def.length; x += 400) {
-      y += (rng() * 2 - 1) * step + (base - y) * 0.16;   /* wander, pulled back to base */
-      y = Math.max(base - amp, Math.min(base + amp, y));
+      const aMul = sectionAmp[Math.min(SECTIONS - 1, Math.floor(x / SECTION_W))];
+      y += (rng() * 2 - 1) * step * aMul + (base - y) * 0.16;   /* wander, pulled back to base */
+      y = Math.max(base - amp * aMul, Math.min(base + amp * aMul, y));
       let yy = y;
       if (x <= 800) yy = base;                            /* flat start */
       /* Final section: the three routes converge on the beacon. */
@@ -707,7 +781,7 @@ function buildZone(def) {
   const hardReserve = [[], [], []];     // per route: no gaps or hazards here
   const softReserve = [[], [], []];     // per route: no hazards here
   const platforms = [], springs = [], bouncePads = [], boosts = [], spikes = [];
-  const enemies = [], checkpoints = [], forces = [], signs = [], hearts = [];
+  const enemies = [], checkpoints = [], forces = [], signs = [], hearts = [], hazards = [];
   const crystals = [], floors = [];
   let phase = 0;
 
@@ -763,8 +837,18 @@ function buildZone(def) {
   }
   function addEnemy(tier, x, range) {
     if (!hazardClear(tier, x, (range || 130) + 70)) return false;
-    enemies.push({ homeX: x, x, y: tierY(tier, x), tier, range: range || 130,
-      dir: rng() > 0.5 ? 1 : -1, speed: 0.72 + rng() * 0.34, alive: true, phase: rng() * 6 });
+    /* Three crab kinds so patrols do not all feel the same:
+       normal, fast (purple, darts about) and armoured (big, helmeted,
+       takes two hits — crack the helmet, then finish it). */
+    const roll = rng();
+    const kind = roll < 0.22 ? "fast" : roll < 0.42 ? "armoured" : "crab";
+    const baseSpeed = 0.72 + rng() * 0.34;
+    enemies.push({ homeX: x, x, y: tierY(tier, x), tier,
+      range: Math.round((range || 130) * (kind === "fast" ? 0.8 : 1)),
+      dir: rng() > 0.5 ? 1 : -1,
+      speed: kind === "fast" ? baseSpeed * 1.8 : kind === "armoured" ? baseSpeed * 0.6 : baseSpeed,
+      kind, hp: kind === "armoured" ? 2 : 1, hitCool: 0,
+      alive: true, phase: rng() * 6 });
     reserve(tier, x - (range || 130) - 46, x + (range || 130) + 46, true);
     return true;
   }
@@ -792,6 +876,50 @@ function buildZone(def) {
       crystals.push({ x: cx + Math.cos(a) * 58, y: cy + Math.sin(a) * 42, taken: false, phase: phase++ * 0.7 });
     }
     crystals.push({ x: cx, y: cy, taken: false, phase: phase++ * 0.7 });
+  }
+  /* Five crystal layouts, chosen per route per section, so collecting
+     never becomes the same flat line over and over. */
+  function crystalPattern(tier, x, style) {
+    if (style === 1) {            /* arc to jump through */
+      crystalArc(x, tierY(tier, x) - 70, x + 430, tierY(tier, x + 430) - 70, 6, 85);
+    } else if (style === 2) {     /* zigzag: low, high, low, high */
+      for (let i = 0; i < 7; i++)
+        crystals.push({ x: x + i * 58, y: tierY(tier, x + i * 58) + (i % 2 ? -122 : -46),
+          taken: false, phase: phase++ * 0.7 });
+    } else if (style === 3) {     /* staircase up (or down) */
+      const up = rng() < 0.5;
+      for (let i = 0; i < 6; i++)
+        crystals.push({ x: x + i * 62, y: tierY(tier, x + i * 62) - 46 - (up ? i : 5 - i) * 30,
+          taken: false, phase: phase++ * 0.7 });
+    } else if (style === 4) {     /* floating ring */
+      crystalCache(x + 210, tierY(tier, x + 210) - 118, 7);
+    } else {                      /* plain trail at running height */
+      crystalTrail(tier, x, 6, -46);
+    }
+  }
+  /* Extra hazard kinds, rotated by section/zone so routes differ:
+     falling icicles, rolling snowballs, bobbing spike blocks and
+     thin-ice pools (skim fast or slide, dawdle and you splash). */
+  function addHazard(kind, tier, x) {
+    if (kind === "thinice") {
+      const w = 300;
+      if (!hazardClear(tier, x + w / 2, w / 2 + 80)) return false;
+      hazards.push({ kind, tier, x, w, y: tierY(tier, x + w / 2), state: "idle", timer: 0, phase: rng() * 6 });
+      reserve(tier, x - 60, x + w + 60, true);
+      crystalArc(x - 20, tierY(tier, x) - 90, x + w + 20, tierY(tier, x + w) - 90, 5, 40);
+      return true;
+    }
+    if (!hazardClear(tier, x, 190)) return false;
+    const gy = tierY(tier, x);
+    if (kind === "icicle")
+      hazards.push({ kind, tier, x, y: gy - 235, homeY: gy - 235, groundY: gy, state: "hang", timer: 0, vy: 0, phase: rng() * 6 });
+    else if (kind === "snowball")
+      hazards.push({ kind, tier, x, homeX: x, y: gy, range: 330, dir: rng() > 0.5 ? 1 : -1,
+                     speed: 2.1 + rng() * 0.7, state: "roll", timer: 0, phase: rng() * 6 });
+    else /* spikeblock */
+      hazards.push({ kind, tier, x, y: gy - 120, homeY: gy - 120, groundY: gy, state: "bob", timer: 0, phase: rng() * 6 });
+    reserve(tier, x - 200, x + 200, true);
+    return true;
   }
   function addForce(x1, x2, yTop, yBot, fx, fy, label) {
     forces.push({ x1, x2, yTop, yBot, fx, fy, label });
@@ -909,10 +1037,10 @@ function buildZone(def) {
     if (l.tier > 0) reserve(l.tier - 1, l.cx - 560, l.cx + 620, false);
     if (l.tier < 2) reserve(l.tier + 1, l.cx - 400, l.cx + 620, false);
   }
-  deathPit(7 * SECTION_W + 2100);
-  deathPit(12 * SECTION_W + 2100);
+  deathPit(5 * SECTION_W + 2100);
+  deathPit(10 * SECTION_W + 2100);
   /* Secret alcoves above the high route: bounce up for a crystal cache. */
-  [5, 9, 13, 16].forEach((s, i) => {
+  [4, 7, 9, 11].forEach((s, i) => {
     const x = s * SECTION_W + 3250;
     const platY = tierY(0, x) - 272;
     addPlatform(x - 130, platY, 280, "ice");
@@ -923,17 +1051,18 @@ function buildZone(def) {
     reserve(0, x - 640, x + 480, true);
   });
   /* A labelled shortcut: low route springs up and boosts past a gauntlet. */
-  climbPoint(2, 11 * SECTION_W + 900, "SHORTCUT");
-  boosts.push({ x: 11 * SECTION_W + 1750, y: tierY(1, 11 * SECTION_W + 1750), dir: 1, cool: 0, tier: 1 });
+  climbPoint(2, 8 * SECTION_W + 900, "SHORTCUT");
+  boosts.push({ x: 8 * SECTION_W + 1750, y: tierY(1, 8 * SECTION_W + 1750), dir: 1, cool: 0, tier: 1 });
 
   /* --- Intro section: the first split, signposted --- */
-  addSign(1, 480, "MID", "right", "#2456a6");
+  addSign(1, 480, "MID ROUTE", "right", "#6d28d9");
+  addSign(1, 800, "HOLD SLIDE = DASH", "right", "#c25e10");
   crystalTrail(1, 620, 5, -46);
-  climbPoint(1, 1180, "HIGH");
+  climbPoint(1, 1180, "HIGH ROUTE");
   crystalTrail(0, 2050, 6, -46);
   addSpikes(0, 2620, 92);
   addEnemy(0, 3150, 120);
-  dropPoint(1, 2280, "LOW", 290);
+  dropPoint(1, 2280, "LOW ROUTE", 290);
   addEnemy(1, 2980, 110);
   crystalTrail(1, 2620, 4, -46);
   boosts.push({ x: 3380, y: tierY(1, 3380), dir: 1, cool: 0, tier: 1 });
@@ -986,7 +1115,7 @@ function buildZone(def) {
     } else if (type === "crossing") {
       platformHops(0, x0 + 1300, 860, "crack");
       crackBridge(1, x0 + 2250, 400);
-      if (s !== 7 && s !== 12) lowFloor(x0 + 1450, 760, def.gimmick === "current" ? "river" : "gully");
+      if (s !== 5 && s !== 10) lowFloor(x0 + 1450, 760, def.gimmick === "current" ? "river" : "gully");
       addEnemy(1, x0 + 1650, 120);
     } else if (type === "gimmick") {
       if (def.gimmick === "crack") {
@@ -1039,6 +1168,42 @@ function buildZone(def) {
       addEnemy(2, x0 + 1550, 140);
       addSpikes(2, x0 + 2450, 110);
       addSpring(x0 + 2320, tierY(2, x0 + 2320), 1, 0);
+    } else if (type === "springyard") {
+      /* Springs and bounce pads everywhere: a playground section. */
+      addSign(1, x0 + 950, "SPRINGS!", "up", "#1d8a6b");
+      addSpring(x0 + 1250, tierY(2, x0 + 1250), 1, 0);
+      if (hazardClear(1, x0 + 1700, 220)) {
+        addPlatform(x0 + 1550, tierY(1, x0 + 1670) - 178, 240, "ice");
+        crystalCache(x0 + 1670, tierY(1, x0 + 1670) - 256, 7);
+      }
+      addBounce(x0 + 2200, tierY(1, x0 + 2200), 20.5);
+      crystalArc(x0 + 2230, tierY(1, x0 + 2230) - 170, x0 + 2780, tierY(0, x0 + 2780) - 70, 6, 70);
+      addEnemy(0, x0 + 2900 + jit(90), 115);
+      addSpikes(2, x0 + 2600, 92);
+      addBoost(2, x0 + 3050);
+    } else if (type === "treasure") {
+      /* Crystal caches on raised platforms, guarded on the main route. */
+      addSign(1, x0 + 900, "TREASURE", "up", "#b8860b");
+      if (hazardClear(1, x0 + 1650, 220)) {
+        addSpring(x0 + 1500, tierY(1, x0 + 1500), 0, 16.5);
+        addPlatform(x0 + 1620, tierY(1, x0 + 1730) - 196, 220, "ice");
+        crystalCache(x0 + 1730, tierY(1, x0 + 1730) - 274, 8);
+      }
+      const cacheTier = s % 2 === 0 ? 0 : 2;
+      if (hazardClear(cacheTier, x0 + 2650, 220)) {
+        addBounce(x0 + 2480, tierY(cacheTier, x0 + 2480), 20.5);
+        addPlatform(x0 + 2600, tierY(cacheTier, x0 + 2720) - 230, 240, "ice");
+        crystalCache(x0 + 2720, tierY(cacheTier, x0 + 2720) - 308, 8);
+      }
+      addEnemy(1, x0 + 2150 + jit(100), 135);
+      addSpikes(1, x0 + 2900, 92);
+    } else if (type === "zigzag") {
+      /* Down a route, up a route, hops across the top. */
+      dropPoint(0, x0 + 1250, "MID ROUTE", 300);
+      climbPoint(2, x0 + 1950, "MID ROUTE");
+      platformHops(0, x0 + 2600, 760, s % 2 ? "crack" : "ice");
+      addEnemy(r2, x0 + 1550 + jit(90), 125);
+      crystalPattern(1, x0 + 2750, 2);
     } else { /* speed */
       for (let tier = 0; tier < 3; tier++) {
         addBoost(tier, x0 + 1100 + tier * 220);
@@ -1050,11 +1215,33 @@ function buildZone(def) {
     }
   }
 
+  /* Section templates are dealt from a shuffled deck (seeded per zone),
+     never the same twice in a row, so sections arrive in a different
+     order in every zone instead of a fixed repeating cycle. */
   const TYPES = ["hills", "bridges", "tower", "gauntlet", "chute",
-                 "crossing", "gimmick", "climb", "crumble", "speed"];
+                 "crossing", "gimmick", "climb", "crumble", "speed",
+                 "springyard", "treasure", "zigzag"];
+  let deck = [], lastType = "";
+  function nextType() {
+    if (!deck.length) {
+      deck = TYPES.slice();
+      for (let i = deck.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+      }
+      if (deck[0] === lastType) [deck[0], deck[1]] = [deck[1], deck[0]];
+    }
+    lastType = deck.shift();
+    return lastType;
+  }
   for (let s = 1; s < SECTIONS - 1; s++) {
     const x0 = s * SECTION_W;
-    const type = TYPES[(s + zoneIdx * 3) % TYPES.length];
+    const type = nextType();
+    /* Big wooden route signs at the start of every section, on every
+       route — clearly not the green checkpoint flags. */
+    addSign(0, x0 + 620, "HIGH ROUTE", "right", "#c2410c");
+    addSign(1, x0 + 620, "MID ROUTE", "right", "#6d28d9");
+    addSign(2, x0 + 620, "LOW ROUTE", "right", "#0f766e");
     applyTemplate(type, s, x0);
     /* The zone gimmick returns in every section, not just its own:
        cracking ice, river currents, or ridge winds. */
@@ -1063,40 +1250,61 @@ function buildZone(def) {
     } else if (def.gimmick === "current" && type !== "gimmick") {
       /* The river current stops before a death pit: it should carry
          Pebble along the low route, not shove him into the pit. */
-      const currentEnd = (s === 7 || s === 12) ? x0 + 1550 : x0 + 3100;
+      const currentEnd = (s === 5 || s === 10) ? x0 + 1550 : x0 + 3100;
       addForce(x0 + 900, currentEnd, tierY(2, x0 + 2000) - 150, tierY(2, x0 + 2000) + 24, 0.05, 0, "current");
     } else if (def.gimmick === "wind" && type !== "gimmick") {
       if (s % 2 === 0)
         addForce(x0 + 900, x0 + 3100, tierY(0, x0 + 2000) - 190, tierY(0, x0 + 2000) + 24, 0.04, 0, "tailwind");
       else {
         /* Headwind also stops before a death pit, for fairness. */
-        const windEnd = (s === 7 || s === 12) ? x0 + 1550 : x0 + 3100;
+        const windEnd = (s === 5 || s === 10) ? x0 + 1550 : x0 + 3100;
         addForce(x0 + 900, windEnd, tierY(2, x0 + 2000) - 150, tierY(2, x0 + 2000) + 24, -0.06, 0, "headwind");
       }
     }
-    /* Every section also gets a way up, a way down, crystal trails
-       on each route, and a patrol — routes keep splitting/rejoining. */
-    if (s % 2 === 0) { if (!climbPoint(2, x0 + 850, null)) climbPoint(2, x0 + 3350, null); }
-    else if (!climbPoint(1, x0 + 850, null)) climbPoint(1, x0 + 3350, null);
-    const dropTier = s % 2 === 0 ? 0 : 1;
-    if (!dropPoint(dropTier, x0 + 2850, null)) dropPoint(dropTier, x0 + 1250, null);
-    for (let tier = 0; tier < 3; tier++) {
-      crystalTrail(tier, x0 + 1500, 5, -46);
-      if (tier === s % 3) crystalTrail(tier, x0 + 2450, 5, -46);
-      /* One patrol per route per section, trying a few spots. */
-      for (const off of [1800 + jit(140), 2080, 1540, 2380])
-        if (addEnemy(tier, x0 + off, 125)) break;
+    /* Every section also gets a way up, a way down, crystals on each
+       route and patrols — routes keep splitting/rejoining. Positions,
+       crystal layouts and hazard counts are rolled per section, so
+       no two sections dress their routes the same way. */
+    const climbTier = s % 2 === 0 ? 2 : 1;
+    const climbX = x0 + [760, 880, 3320, 3440][Math.floor(rng() * 4)] + jit(90);
+    const climbLabel = climbTier === 1 ? "HIGH ROUTE" : "MID ROUTE";
+    if (!climbPoint(climbTier, climbX, climbLabel))
+      climbPoint(climbTier, x0 + (climbX - x0 < 2000 ? 3380 : 820), climbLabel);
+    const dropTier = rng() < 0.5 ? 0 : 1;
+    const dropX = x0 + [1250, 2850, 3050][Math.floor(rng() * 3)] + jit(80);
+    const dropLabel = dropTier === 0 ? "MID ROUTE" : "LOW ROUTE";
+    if (!dropPoint(dropTier, dropX, dropLabel)) dropPoint(dropTier, x0 + 1600, dropLabel);
+    /* One signature hazard per section, kind + route rotated by zone
+       so the same section number plays differently in each zone. */
+    const hazardKinds = ["icicle", "snowball", "spikeblock", "thinice"];
+    const hk = hazardKinds[(s + zoneIdx) % 4];
+    const ht = (s * 2 + zoneIdx) % 3;
+    let placed = false;
+    for (const off of [1750, 2650, 1450, 3050, 1150, 2150]) {
+      for (let dt = 0; dt < 3 && !placed; dt++)
+        placed = addHazard(hk, (ht + dt) % 3, x0 + off + jit(160));
+      if (placed) break;
     }
-    for (const off of [2200, 1960, 2520])
-      if (addSpikes(s % 3, x0 + off, 92)) break;
-    for (const off of [2920, 1180, 2620])
-      if (addEnemy((s + 1) % 3, x0 + off, 120)) break;
-    for (const off of [1160, 3180])
-      if (addSpikes((s + 2) % 3, x0 + off, 92)) break;
+    for (let tier = 0; tier < 3; tier++) {
+      crystalPattern(tier, x0 + 1380 + jit(170), Math.floor(rng() * 5));
+      if (rng() < 0.4) crystalPattern(tier, x0 + 2380 + jit(190), Math.floor(rng() * 5));
+      /* One patrol per route, sometimes two, at rolled spots. */
+      const patrols = rng() < 0.35 ? 2 : 1;
+      for (let n = 0; n < patrols; n++)
+        for (let tries = 0; tries < 4; tries++)
+          if (addEnemy(tier, x0 + 1100 + Math.floor(rng() * 2100), 125)) break;
+    }
+    if (rng() < 0.85)
+      for (let tries = 0; tries < 4; tries++)
+        if (addSpikes(s % 3, x0 + 1150 + Math.floor(rng() * 2000), 92)) break;
+    if (rng() < 0.5)
+      for (let tries = 0; tries < 4; tries++)
+        if (addSpikes((s + 2) % 3, x0 + 1150 + Math.floor(rng() * 2000), 92)) break;
+    if (rng() < 0.55) addBoost(Math.floor(rng() * 3), x0 + 1050 + Math.floor(rng() * 2100));
   }
 
   /* Extra hearts on the high and low routes reward exploring. */
-  hearts.push({ x: 10 * SECTION_W + 1600, y: tierY(0, 10 * SECTION_W + 1600) - 72, taken: false, phase: 2 });
+  hearts.push({ x: 8 * SECTION_W + 1600, y: tierY(0, 8 * SECTION_W + 1600) - 72, taken: false, phase: 2 });
   hearts.push({ x: 3 * SECTION_W + 1600, y: tierY(2, 3 * SECTION_W + 1600) - 72, taken: false, phase: 4 });
 
   /* --- Final section: routes converge on the beacon --- */
@@ -1178,7 +1386,7 @@ function buildZone(def) {
 
   const zone = {
     def, basePaths, floorPaths, playerPaths, loops, loopR: LOOP_R,
-    platforms, springs, bouncePads, boosts, spikes, enemies,
+    platforms, springs, bouncePads, boosts, spikes, enemies, hazards,
     checkpoints, forces, signs, hearts, crystals, gaps,
     goal: { x: def.goalX, y: tierY(1, def.goalX) },
     totalCrystals: crystals.length,
@@ -1221,7 +1429,7 @@ const Player = {
   angle: 0, facing: 1, state: "ground",
   pathIdx: 0, s: 0, platform: null,                // where he is attached to the ground
   halfH: 22, invincible: 0, charge: 0, coyote: 0, jumpBuffer: 0,
-  jumpCutAllowed: false, slideLock: 0, animTime: 0, dead: false, squash: 0,
+  jumpCutAllowed: false, slideLock: 0, animTime: 0, dead: false, squash: 0, chargeTimer: 0,
   /* Respawn on the route nearest to yHint (checkpoints remember theirs). */
   reset(x, zone, yHint) {
     const targetY = yHint === undefined ? TIER_Y[1] : yHint;
@@ -1235,7 +1443,7 @@ const Player = {
     this.pathIdx = best ? best.pathIdx : 0;
     this.s = best ? best.hit.s : 0;
     this.gsp = 0; this.vx = 0; this.vy = 0; this.facing = 1;
-    this.state = "ground"; this.platform = null; this.charge = 0;
+    this.state = "ground"; this.platform = null; this.charge = 0; this.chargeTimer = 0;
     this.invincible = 90; this.dead = false; this.slideLock = 0;
     this.syncToPath(zone);
   },
@@ -1304,25 +1512,45 @@ function updatePlayer(zone) {
   }
 
   if (P.state === "charge") {
-    /* Hold SLIDE, tap JUMP to charge, release SLIDE to launch. */
+    /* CHARGE-DASH: stop, HOLD SLIDE, TAP JUMP to charge, LET GO to launch.
+       Holding SLIDE on its own also builds charge (first pip after a
+       fifth of a second, then one about every third of a second), so
+       the move works even before you learn the JUMP taps — tapping
+       JUMP just charges much faster. The on-screen teaching bar walks a new
+       player through it step by step (see Game.updateTeach). */
     P.gsp = 0;
-    if (Input.jumpPressed && P.charge < PHYS.CHARGE_MAX) {
-      P.charge++; P.jumpBuffer = 0; AudioSys.charge(P.charge);
+    P.chargeTimer++;
+    /* Snow sprays harder the more charge builds, so the move reads
+       clearly even before the launch. */
+    if (P.charge > 0 && P.animTime % 3 === 0)
+      spawnParticles(P.x - P.facing * 18, P.y + 18, 1 + P.charge, "spray");
+    const autoPipAt = P.charge === 0 ? 12 : 22;
+    if (P.chargeTimer >= autoPipAt && P.charge < PHYS.CHARGE_MAX) {
+      P.charge++; P.chargeTimer = 0; AudioSys.charge(P.charge);
       spawnParticles(P.x - P.facing * 14, P.y + 16, 4, "snow");
+    }
+    if (Input.jumpPressed && P.charge < PHYS.CHARGE_MAX) {
+      P.charge++; P.chargeTimer = 0; P.jumpBuffer = 0; AudioSys.charge(P.charge);
+      spawnParticles(P.x - P.facing * 14, P.y + 16, 5, "snow");
     }
     if (dir !== 0) P.facing = dir;
     if (Input.slideReleased || !Input.slide) {
       P.jumpBuffer = 0;
       if (P.charge > 0) {
         P.gsp = P.facing * Math.min(PHYS.MAX_SPEED, PHYS.CHARGE_BASE + P.charge * PHYS.CHARGE_PER_TAP);
-        P.state = "slide"; P.slideLock = 50;
+        P.state = "slide"; P.slideLock = 65;
         AudioSys.launch();
-        spawnParticles(P.x, P.y + 14, 14, "snow");
-        Game.shake = Math.max(Game.shake, 3);
+        spawnParticles(P.x, P.y + 14, 18 + P.charge * 5, "spray");
+        spawnParticles(P.x, P.y + 6, 10, "sparkle");
+        Game.shake = Math.max(Game.shake, 3 + P.charge * 0.5);
+        if (!Game.chargeTaught) {
+          Game.chargeTaught = true;
+          UI.toast("Charge-dash! That is your fastest start");
+        }
       } else {
         P.state = "ground";
       }
-      P.charge = 0;
+      P.charge = 0; P.chargeTimer = 0;
     }
     if (P.platform) { P.y = P.platform.y - 22; P.angle = 0; }
     else P.syncToPath(zone);
@@ -1333,8 +1561,8 @@ function updatePlayer(zone) {
     const sliding = P.state === "slide";
     /* Start a belly-slide, or crouch into a charge-dash. */
     if (Input.slidePressed && !sliding) {
-      if (Math.abs(P.gsp) >= 2.2) { P.state = "slide"; P.slideLock = 24; spawnParticles(P.x, P.y + 16, 8, "snow"); }
-      else { P.state = "charge"; P.charge = 0; P.gsp = 0; return; }
+      if (Math.abs(P.gsp) >= 1.4) { P.state = "slide"; P.slideLock = 24; Game.slideTaught = true; spawnParticles(P.x, P.y + 16, 8, "snow"); }
+      else { P.state = "charge"; P.charge = 0; P.chargeTimer = 0; P.gsp = 0; return; }
     }
     /* Jump (buffered presses count). */
     if (P.jumpBuffer > 0) { jumpFromGround(); updateAir(zone, fx, fy); return; }
@@ -1344,7 +1572,7 @@ function updatePlayer(zone) {
       P.gsp -= Math.sign(P.gsp) * PHYS.SLIDE_FRICTION;
       if (Math.abs(P.gsp) < PHYS.SLIDE_FRICTION) P.gsp = 0;
       if (dir !== 0 && dir !== Math.sign(P.gsp)) P.gsp += dir * PHYS.DECEL * 0.55; /* brake a slide */
-      if ((Math.abs(P.gsp) < 1.6 || (!Input.slide && Math.abs(P.gsp) < 6)) && P.slideLock <= 0) P.state = "ground";
+      if ((Math.abs(P.gsp) < 1.6 || (!Input.slide && Math.abs(P.gsp) < 8.6)) && P.slideLock <= 0) P.state = "ground";
     } else if (dir !== 0) {
       if (P.gsp !== 0 && Math.sign(P.gsp) !== dir) {
         P.gsp += dir * PHYS.DECEL;                       /* braking / turning */
@@ -1367,10 +1595,10 @@ function updatePlayer(zone) {
     P.gsp += onLoop ? Math.sin(P.angle) * PHYS.LOOP_GRAVITY : slopePull;
     /* Gentle drag above top speed: boosts and downhill slides are a
        reward that fades, not a permanent cruising speed. This is what
-       keeps a clean run over two minutes without feeling sluggish. */
+       keeps a clean run near ninety seconds without feeling sluggish. */
     if (!onLoop && Math.abs(P.gsp) > PHYS.TOP_SPEED) {
       const excess = Math.abs(P.gsp) - PHYS.TOP_SPEED;
-      P.gsp -= Math.sign(P.gsp) * (sliding ? 0.012 + excess * 0.006 : 0.04 + excess * 0.018);
+      P.gsp -= Math.sign(P.gsp) * (sliding ? 0.004 + excess * 0.0025 : 0.018 + excess * 0.008);
     }
     P.gsp = clamp(P.gsp + fx * 1.4, -PHYS.MAX_SPEED, PHYS.MAX_SPEED);
     if (P.gsp !== 0 && !sliding && dir === 0) P.facing = Math.sign(P.gsp);
@@ -1427,7 +1655,7 @@ function updatePlayer(zone) {
       let curve = ahead - behind;
       if (curve > Math.PI) curve -= Math.PI * 2;
       if (curve < -Math.PI) curve += Math.PI * 2;
-      if (Math.abs(P.gsp) > 9.8 && curve > 0.62 && Math.cos(P.angle) > 0.6) {
+      if (Math.abs(P.gsp) > 12.2 && curve > 0.62 && Math.cos(P.angle) > 0.6) {
         becomeAirborne(Math.cos(P.angle) * P.gsp, Math.sin(P.angle) * P.gsp);
         return;
       }
@@ -1486,7 +1714,7 @@ function updateAir(zone, fx, fy) {
       }
     }
     /* Land on terrain: the highest route surface crossed this step.
-       The x-bin index keeps this fast in a 76,000px level, and picking
+       The x-bin index keeps this fast in a 56,000px level, and picking
        the highest crossed surface is what makes a fall from the high
        route land on the mid route (then the low route) instead of
        falling through the world. */
@@ -1640,7 +1868,7 @@ function updateEntities(zone) {
     if (plat.state === "cracking") {
       plat.timer++;
       if (plat.timer % 14 === 0) AudioSys.crack();
-      if (plat.timer > 78) {
+      if (plat.timer > 50) { /* cracking ice breaks fast: keep moving */
         plat.state = "gone"; plat.timer = 0;
         spawnParticles(plat.x + plat.w / 2, plat.y + 6, 16, "icechunk");
         if (P.platform === plat) becomeAirborne(P.gsp, 0.5);
@@ -1655,23 +1883,89 @@ function updateEntities(zone) {
      Only crabs near Pebble move, which keeps long levels smooth. */
   for (const e of zone.enemies) {
     if (!e.alive || Math.abs(e.x - P.x) > 1500) continue;
+    if (e.hitCool > 0) e.hitCool--;
     e.x += e.dir * e.speed;
     if (e.x > e.homeX + e.range) { e.x = e.homeX + e.range; e.dir = -1; }
     if (e.x < e.homeX - e.range) { e.x = e.homeX - e.range; e.dir = 1; }
     const surf = zone.surfaceAtTier(e.tier, e.x);
     if (surf !== null) e.y = surf;
     const dx = P.x - e.x, dy = P.y - (e.y - 20);
-    if (Math.abs(dx) < 36 && Math.abs(dy) < 38) {
+    if (e.hitCool === 0 && Math.abs(dx) < 36 && Math.abs(dy) < 38) {
       const stomping = P.state === "air" && P.vy > 0.5 && P.y + 22 < e.y - 8;
       const slidingHit = P.state === "slide" && Math.abs(P.gsp) > 2.5;
       if (stomping || slidingHit) {
-        e.alive = false;
+        e.hp--;
         AudioSys.enemy();
-        spawnParticles(e.x, e.y - 20, 14, "poof");
+        if (e.hp <= 0) {
+          e.alive = false;
+          spawnParticles(e.x, e.y - 20, 14, "poof");
+        } else {
+          /* Armoured crab: first hit cracks the helmet and knocks it
+             back; a second hit finishes it. */
+          e.hitCool = 36;
+          e.dir = Math.sign(e.x - P.x) || 1;
+          spawnParticles(e.x, e.y - 34, 10, "icechunk");
+          UI.toast("Helmet cracked — hit it again!");
+        }
         if (stomping) { P.vy = Input.jump ? -12.5 : -9; P.jumpCutAllowed = false; }
       } else {
         Game.hurt(Math.sign(dx) || 1);
       }
+    }
+  }
+
+  /* Signature hazards: icicles, snowballs, spike blocks, thin ice */
+  for (const hz of zone.hazards) {
+    if (Math.abs(hz.x - P.x) > 1500) continue;
+    if (hz.kind === "icicle") {
+      if (hz.state === "hang") {
+        /* Shakes as a warning when Pebble runs underneath, then drops */
+        if (Math.abs(P.x - hz.x) < 120 && P.y > hz.y) { hz.timer++; if (hz.timer > 22) { hz.state = "fall"; hz.vy = 1; AudioSys.crack(); } }
+        else hz.timer = Math.max(0, hz.timer - 1);
+      } else if (hz.state === "fall") {
+        hz.vy += 0.65; hz.y += hz.vy;
+        if (Math.abs(P.x - hz.x) < 26 && P.y - 20 < hz.y + 46 && P.y + P.halfH > hz.y)
+          Game.hurt(P.x < hz.x ? -1 : 1);
+        if (hz.y + 46 >= hz.groundY) {
+          hz.state = "gone"; hz.timer = 0;
+          spawnParticles(hz.x, hz.groundY - 6, 10, "icechunk"); AudioSys.crack();
+        }
+      } else if (++hz.timer > 260) { hz.state = "hang"; hz.y = hz.homeY; hz.timer = 0; hz.vy = 0; }
+    } else if (hz.kind === "snowball") {
+      if (hz.state === "gone") { if (++hz.timer > 320) { hz.state = "roll"; hz.x = hz.homeX; hz.timer = 0; } continue; }
+      hz.x += hz.dir * hz.speed;
+      if (hz.x > hz.homeX + hz.range) { hz.x = hz.homeX + hz.range; hz.dir = -1; }
+      if (hz.x < hz.homeX - hz.range) { hz.x = hz.homeX - hz.range; hz.dir = 1; }
+      const surf = zone.surfaceAtTier(hz.tier, hz.x);
+      if (surf !== null) hz.y = surf;
+      hz.phase += hz.dir * hz.speed * 0.04;
+      if (Math.abs(P.x - hz.x) < 44 && Math.abs(P.y - (hz.y - 30)) < 52) {
+        const stomping = P.state === "air" && P.vy > 0.5 && P.y + 22 < hz.y - 34;
+        const slidingHit = P.state === "slide" && Math.abs(P.gsp) > 3;
+        if (stomping || slidingHit) {
+          hz.state = "gone"; hz.timer = 0; AudioSys.enemy();
+          spawnParticles(hz.x, hz.y - 28, 16, "snow");
+          UI.toast("Snowball smashed!");
+          if (stomping) { P.vy = Input.jump ? -12.5 : -9; P.jumpCutAllowed = false; }
+        } else Game.hurt(P.x < hz.x ? -1 : 1);
+      }
+    } else if (hz.kind === "spikeblock") {
+      hz.y = hz.homeY + Math.sin(Game.timer * 0.045 + hz.phase) * 52;
+      if (Math.abs(P.x - hz.x) < 46 && Math.abs(P.y - hz.y) < 54)
+        Game.hurt(P.x < hz.x ? -1 : 1);
+    } else if (hz.kind === "thinice") {
+      const onIt = P.state !== "air" && P.x > hz.x && P.x < hz.x + hz.w &&
+                   Math.abs((P.y + P.halfH) - hz.y) < 42;
+      if (onIt) {
+        if (Math.abs(P.gsp) < 6.2) {
+          hz.timer++;
+          if (hz.timer % 8 === 0) { AudioSys.crack(); spawnParticles(P.x, hz.y - 4, 3, "icechunk"); }
+          if (hz.timer > 34) { hz.timer = 0; UI.toast("Thin ice! Skim it fast or slide"); Game.hurt(-1); }
+        } else {
+          hz.timer = 0;
+          if (Game.timer % 3 === 0) spawnParticles(P.x - P.facing * 14, hz.y - 4, 2, "spray");
+        }
+      } else hz.timer = Math.max(0, hz.timer - 1);
     }
   }
 
@@ -1713,13 +2007,13 @@ const Camera = {
     this.y = clamp(Player.y - view.h * 0.58, -560, 1020);
   },
   update(view) {
-    const lookAhead = Player.facing * 95 + (Player.state === "air" ? Player.vx * 5 : Player.gsp * 5);
+    const lookAhead = Player.facing * 115 + (Player.state === "air" ? Player.vx * 7 : Player.gsp * 7);
     const tx = clamp(Player.x + lookAhead - view.w * 0.44, 0, Math.max(0, Game.zone.def.length - view.w));
     /* Look a little way up or down when Pebble is launched or falling
        between routes, so the landing route comes into view. */
     const vyLook = Player.state === "air" ? clamp(Player.vy * 7, -90, 130) : 0;
     const ty = clamp(Player.y + vyLook - view.h * 0.58, -560, 1030);
-    this.x = lerp(this.x, tx, 0.075);
+    this.x = lerp(this.x, tx, 0.09);
     this.y = lerp(this.y, ty, 0.06);
   },
 };
@@ -1940,7 +2234,7 @@ function drawTerrain(ctx, view, zone, time) {
       ctx.fillStyle = pal.edge;
       ctx.fillRect(x, top, colW + 0.5, 6);
       ctx.fillStyle = pal.accent;
-      ctx.globalAlpha = 0.28;
+      ctx.globalAlpha = 0.55;
       ctx.fillRect(x, top + 18, colW + 0.5, 5);
       ctx.globalAlpha = 1;
       /* Dark underside + icicles on the floating routes */
@@ -2053,14 +2347,22 @@ function drawTerrain(ctx, view, zone, time) {
   }
 }
 
-function drawCrystalShape(ctx, x, y, scale, alpha) {
+const CRYSTAL_COLOURS = [
+  { main: "#22d3ee", hi: "#c9f7ff", dark: "#0891b2" },
+  { main: "#f472b6", hi: "#ffd3ec", dark: "#db2777" },
+  { main: "#facc15", hi: "#fff3b0", dark: "#d97706" },
+  { main: "#4ade80", hi: "#d3ffd9", dark: "#16a34a" },
+  { main: "#a78bfa", hi: "#e6dcff", dark: "#7c3aed" },
+];
+function drawCrystalShape(ctx, x, y, scale, alpha, colourIdx) {
+  const cc = CRYSTAL_COLOURS[Math.abs(colourIdx || 0) % CRYSTAL_COLOURS.length];
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(x, y); ctx.scale(scale, scale);
   const rows = [[-3, -16, 6], [-6, -11, 12], [-8, -6, 16], [-8, 0, 16], [-6, 6, 12], [-3, 11, 6], [-2, 15, 4]];
-  for (const [rx, ry, w] of rows) block(ctx, rx, ry, w, 6, "#4fd8f2");
-  block(ctx, -5, -11, 5, 17, "#c9f7ff");
-  block(ctx, 3, -6, 4, 12, "#1d9ec4");
+  for (const [rx, ry, w] of rows) block(ctx, rx, ry, w, 6, cc.main);
+  block(ctx, -5, -11, 5, 17, cc.hi);
+  block(ctx, 3, -6, 4, 12, cc.dark);
   block(ctx, -2, -16, 4, 6, "#ffffff");
   ctx.restore();
 }
@@ -2098,29 +2400,88 @@ function drawEntities(ctx, view, zone, time) {
     }
   }
 
-  /* Wooden route signs: where each route goes, and where to climb,
-     drop, slide or take care. */
+  /* Big wooden route signs: arrow boards you can read at speed.
+     Deliberately nothing like the green checkpoint flags. */
   for (const sign of zone.signs) {
-    if (!inView(sign.x) || sign.y < Camera.y - 140 || sign.y > Camera.y + view.h + 80) continue;
-    const w = Math.max(52, sign.label.length * 9.5 + 44);
-    block(ctx, sign.x - 4, sign.y - 52, 8, 52, "#5a4632");
-    ctx.fillStyle = sign.colour;
-    ctx.strokeStyle = "rgba(255,255,255,0.75)"; ctx.lineWidth = 2;
+    if (!inView(sign.x) || sign.y < Camera.y - 190 || sign.y > Camera.y + view.h + 90) continue;
+    const w = Math.max(96, sign.label.length * 12.5 + 72);
+    const boardY = sign.y - 132;
+    /* Two chunky wooden posts */
+    block(ctx, sign.x - w / 2 + 14, boardY + 40, 11, sign.y - boardY - 40, "#5a4632");
+    block(ctx, sign.x + w / 2 - 25, boardY + 40, 11, sign.y - boardY - 40, "#5a4632");
+    /* Board: coloured face, thick white edge, dark outline */
     ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(sign.x - w / 2, sign.y - 86, w, 34, 7);
-    else ctx.rect(sign.x - w / 2, sign.y - 86, w, 34);
-    ctx.fill(); ctx.stroke();
+    if (ctx.roundRect) ctx.roundRect(sign.x - w / 2, boardY, w, 52, 10);
+    else ctx.rect(sign.x - w / 2, boardY, w, 52);
+    ctx.fillStyle = sign.colour; ctx.fill();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = "rgba(20,30,45,0.85)"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(sign.x - w / 2 - 3, boardY - 3, w + 6, 58, 12);
+    else ctx.rect(sign.x - w / 2 - 3, boardY - 3, w + 6, 58);
+    ctx.stroke();
     ctx.fillStyle = "#ffffff";
-    ctx.font = "800 14px 'Trebuchet MS', sans-serif";
+    ctx.font = "900 20px 'Trebuchet MS', sans-serif";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText(sign.label, sign.x - 9, sign.y - 68);
-    /* Arrow showing the way the sign points */
-    const ax = sign.x + w / 2 - 17, ay = sign.y - 69;
+    ctx.fillText(sign.label, sign.x - 16, boardY + 27);
+    /* Big arrow showing the way the sign points */
+    const ax = sign.x + w / 2 - 28, ay = boardY + 26;
     ctx.beginPath();
-    if (sign.dir === "up") { ctx.moveTo(ax, ay - 10); ctx.lineTo(ax + 8, ay + 4); ctx.lineTo(ax + 3, ay + 4); ctx.lineTo(ax + 3, ay + 10); ctx.lineTo(ax - 3, ay + 10); ctx.lineTo(ax - 3, ay + 4); ctx.lineTo(ax - 8, ay + 4); }
-    else if (sign.dir === "down") { ctx.moveTo(ax, ay + 10); ctx.lineTo(ax + 8, ay - 4); ctx.lineTo(ax + 3, ay - 4); ctx.lineTo(ax + 3, ay - 10); ctx.lineTo(ax - 3, ay - 10); ctx.lineTo(ax - 3, ay - 4); ctx.lineTo(ax - 8, ay - 4); }
-    else { ctx.moveTo(ax + 10, ay); ctx.lineTo(ax - 2, ay - 8); ctx.lineTo(ax - 2, ay - 3); ctx.lineTo(ax - 10, ay - 3); ctx.lineTo(ax - 10, ay + 3); ctx.lineTo(ax - 2, ay + 3); ctx.lineTo(ax - 2, ay + 8); }
+    if (sign.dir === "up") { ctx.moveTo(ax, ay - 17); ctx.lineTo(ax + 13, ay + 5); ctx.lineTo(ax + 5, ay + 5); ctx.lineTo(ax + 5, ay + 16); ctx.lineTo(ax - 5, ay + 16); ctx.lineTo(ax - 5, ay + 5); ctx.lineTo(ax - 13, ay + 5); }
+    else if (sign.dir === "down") { ctx.moveTo(ax, ay + 17); ctx.lineTo(ax + 13, ay - 5); ctx.lineTo(ax + 5, ay - 5); ctx.lineTo(ax + 5, ay - 16); ctx.lineTo(ax - 5, ay - 16); ctx.lineTo(ax - 5, ay - 5); ctx.lineTo(ax - 13, ay - 5); }
+    else { ctx.moveTo(ax + 17, ay); ctx.lineTo(ax - 3, ay - 13); ctx.lineTo(ax - 3, ay - 5); ctx.lineTo(ax - 16, ay - 5); ctx.lineTo(ax - 16, ay + 5); ctx.lineTo(ax - 3, ay + 5); ctx.lineTo(ax - 3, ay + 13); }
     ctx.closePath(); ctx.fill();
+  }
+
+  /* Signature hazards */
+  for (const hz of zone.hazards) {
+    if (!inView(hz.x + (hz.w || 0) / 2)) continue;
+    if (hz.kind === "icicle" && hz.state !== "gone") {
+      const shake = hz.state === "hang" && hz.timer > 0 ? Math.sin(time * 1.8) * 3 : 0;
+      ctx.fillStyle = "rgba(20,40,60,0.35)";
+      ctx.beginPath(); ctx.ellipse(hz.x, hz.groundY - 3, 26, 6, 0, 0, 7); ctx.fill();
+      block(ctx, hz.x - 13 + shake, hz.y, 26, 12, "#bfe9ff");
+      block(ctx, hz.x - 9 + shake, hz.y + 12, 18, 16, "#8fd8f7");
+      block(ctx, hz.x - 4 + shake, hz.y + 28, 9, 18, "#e6f8ff");
+      block(ctx, hz.x - 8 + shake, hz.y + 4, 5, 26, "#ffffff");
+    } else if (hz.kind === "snowball" && hz.state !== "gone") {
+      ctx.save(); ctx.translate(hz.x, hz.y - 30); ctx.rotate(hz.phase);
+      pixelEllipse(ctx, 0, 0, 31, 30, "#eaf6ff");
+      pixelEllipse(ctx, -9, -11, 13, 10, "#ffffff");
+      block(ctx, 8, 4, 9, 7, "#b9dcf2"); block(ctx, -18, 10, 8, 6, "#b9dcf2");
+      block(ctx, -3, -20, 7, 6, "#cfeaff");
+      ctx.restore();
+      ctx.fillStyle = "#12324f"; ctx.font = "900 17px 'Trebuchet MS', sans-serif";
+      ctx.textAlign = "center"; ctx.fillText("!", hz.x, hz.y - 72 + Math.sin(time * 0.15) * 3);
+    } else if (hz.kind === "spikeblock") {
+      ctx.strokeStyle = "rgba(215,230,242,0.8)"; ctx.lineWidth = 3; ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(hz.x, hz.y - 34); ctx.lineTo(hz.x, hz.y - 190); ctx.stroke(); ctx.setLineDash([]);
+      block(ctx, hz.x - 34, hz.y - 34, 68, 68, "#37485e");
+      block(ctx, hz.x - 34, hz.y - 34, 68, 10, "#ff5c7a");
+      for (let i = -1; i <= 1; i++) {
+        block(ctx, hz.x + i * 22 - 5, hz.y + 34, 10, 14, "#dff4ff");
+        block(ctx, hz.x + i * 22 - 5, hz.y - 48, 10, 14, "#dff4ff");
+        block(ctx, hz.x - 48, hz.y + i * 22 - 5, 14, 10, "#dff4ff");
+        block(ctx, hz.x + 34, hz.y + i * 22 - 5, 14, 10, "#dff4ff");
+      }
+      pixelEllipse(ctx, hz.x - 11, hz.y - 6, 6, 6, "#ffffff");
+      pixelEllipse(ctx, hz.x + 13, hz.y - 6, 6, 6, "#ffffff");
+      block(ctx, hz.x - 13, hz.y - 8, 4, 4, "#12202f"); block(ctx, hz.x + 11, hz.y - 8, 4, 4, "#12202f");
+    } else if (hz.kind === "thinice") {
+      const crackle = hz.timer > 0 ? Math.sin(time * 1.6) * 2 : 0;
+      ctx.fillStyle = "#0e7fd6";
+      ctx.fillRect(hz.x, hz.y - 5 + crackle, hz.w, 12);
+      ctx.fillStyle = "rgba(160,230,255,0.85)";
+      for (let x = hz.x + 8; x < hz.x + hz.w - 14; x += 34)
+        ctx.fillRect(x, hz.y - 3 + Math.sin(x * 0.06 + time * 0.12) * 2, 22, 3);
+      ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 2;
+      for (let i = 0; i < 5; i++) {
+        const cx = hz.x + 30 + i * (hz.w - 60) / 4;
+        ctx.beginPath(); ctx.moveTo(cx, hz.y - 6); ctx.lineTo(cx + 12, hz.y + 1); ctx.lineTo(cx + 2, hz.y + 6); ctx.stroke();
+      }
+      ctx.fillStyle = "#ffffff"; ctx.font = "900 15px 'Trebuchet MS', sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("THIN ICE — KEEP SPEED!", hz.x + hz.w / 2, hz.y - 22);
+    }
   }
 
   /* Extra-life hearts */
@@ -2229,7 +2590,7 @@ function drawEntities(ctx, view, zone, time) {
     const glow = ctx.createRadialGradient(c.x, c.y + bob, 2, c.x, c.y + bob, 30);
     glow.addColorStop(0, "rgba(120,235,255,0.5)"); glow.addColorStop(1, "rgba(120,235,255,0)");
     ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(c.x, c.y + bob, 30, 0, 7); ctx.fill();
-    drawCrystalShape(ctx, c.x, c.y + bob, 1, 1);
+    drawCrystalShape(ctx, c.x, c.y + bob, 1, 1, Math.floor(c.phase));
     const glint = Math.sin(time * 0.11 + c.phase * 5);
     if (glint > 0.86) {
       ctx.strokeStyle = "rgba(255,255,255,0.95)"; ctx.lineWidth = 2.2; ctx.lineCap = "round";
@@ -2296,12 +2657,20 @@ function drawEntities(ctx, view, zone, time) {
 }
 
 function drawCrab(ctx, e, time) {
-  const step = Math.sin(time * 0.35 + e.phase * 4) * 4;
+  /* Kinds read at a glance: orange normal, purple fast, big dark
+     armoured with a helmet (cracked after the first hit). */
+  const pal = e.kind === "fast"
+    ? { shell: "#8a5fd6", shellHi: "#b18cff", dark: "#6b439e" }
+    : e.kind === "armoured"
+    ? { shell: "#46586b", shellHi: "#64798f", dark: "#2e3d4d" }
+    : { shell: "#e85d3d", shellHi: "#f2825f", dark: "#c94f38" };
+  const step = Math.sin(time * (e.kind === "fast" ? 0.6 : 0.35) + e.phase * 4) * 4;
   ctx.save();
   ctx.translate(e.x, e.y);
-  ctx.scale(e.dir, 1);
+  const scale = e.kind === "armoured" ? 1.24 : e.kind === "fast" ? 0.88 : 1;
+  ctx.scale(e.dir * scale, scale);
   /* Legs */
-  ctx.strokeStyle = "#c94f38"; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.strokeStyle = pal.dark; ctx.lineWidth = 4; ctx.lineCap = "round";
   for (let i = 0; i < 3; i++) {
     ctx.beginPath();
     ctx.moveTo(-8 + i * 9, -12);
@@ -2310,16 +2679,29 @@ function drawCrab(ctx, e, time) {
   }
   /* Claws */
   const snap = Math.sin(time * 0.22 + e.phase) * 3;
-  pixelEllipse(ctx, 27, -26 - snap, 11, 9, "#e85d3d");
-  pixelEllipse(ctx, 33, -32 - snap, 7, 5, "#f2825f");
-  pixelEllipse(ctx, -26, -22 + snap, 9, 7, "#e85d3d");
+  pixelEllipse(ctx, 27, -26 - snap, 11, 9, pal.shell);
+  pixelEllipse(ctx, 33, -32 - snap, 7, 5, pal.shellHi);
+  pixelEllipse(ctx, -26, -22 + snap, 9, 7, pal.shell);
   /* Shell with a dusting of snow */
-  pixelEllipse(ctx, 0, -22, 25, 16, "#e85d3d");
-  pixelEllipse(ctx, 0, -27, 21, 11, "#f2825f");
-  pixelEllipse(ctx, -3, -36, 14, 6, "#ffffff");
-  block(ctx, -14, -24, 6, 5, "#c94f38"); block(ctx, 8, -20, 6, 5, "#c94f38");
+  pixelEllipse(ctx, 0, -22, 25, 16, pal.shell);
+  pixelEllipse(ctx, 0, -27, 21, 11, pal.shellHi);
+  if (e.kind === "armoured") {
+    /* Helmet dome + brim; a crack shows once it has taken a hit */
+    pixelEllipse(ctx, 0, -34, 19, 10, "#8fa9bd");
+    block(ctx, -21, -32, 42, 5, "#64798f");
+    block(ctx, -12, -42, 9, 5, "#c7d9e8");
+    if (e.hp < 2) {
+      ctx.strokeStyle = "#22384f"; ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-2, -44); ctx.lineTo(3, -37); ctx.lineTo(-3, -31);
+      ctx.stroke();
+    }
+  } else {
+    pixelEllipse(ctx, -3, -36, 14, 6, "#ffffff");
+  }
+  block(ctx, -14, -24, 6, 5, pal.dark); block(ctx, 8, -20, 6, 5, pal.dark);
   /* Eye stalks */
-  ctx.strokeStyle = "#c94f38"; ctx.lineWidth = 3.5;
+  ctx.strokeStyle = pal.dark; ctx.lineWidth = 3.5;
   ctx.beginPath(); ctx.moveTo(8, -36); ctx.lineTo(11, -48); ctx.moveTo(17, -34); ctx.lineTo(22, -45); ctx.stroke();
   pixelEllipse(ctx, 12, -50, 5.5, 5.5, "#ffffff");
   pixelEllipse(ctx, 23, -47, 5, 5, "#ffffff");
@@ -2344,7 +2726,7 @@ function drawPebble(ctx, time) {
 
   const scarfWave = Math.sin(time * 0.3) * 3 - speed * 0.7;
   const drawScarf = (sx, sy) => {
-    const flow = 0.35 + Math.min(speed, 13) / 13; /* tail streams out as Pebble speeds up */
+    const flow = 0.35 + Math.min(speed, 15) / 15; /* tail streams out as Pebble speeds up */
     block(ctx, sx - 16, sy - 4, 18, 8, "#ff3d68");
     block(ctx, sx - 16 - 15 * flow, sy - 2 + scarfWave * 0.5, 15, 7, "#ff5c7a");
     block(ctx, sx - 16 - 27 * flow, sy + scarfWave, 13, 6, "#ff3d68");
@@ -2381,8 +2763,20 @@ function drawPebble(ctx, time) {
     block(ctx, 6, 19, 13, 5, "#f2822e");
     drawScarf(2, -13);
     if (P.charge > 0) {
-      ctx.fillStyle = "rgba(255,209,102,0.9)";
-      for (let i = 0; i < P.charge; i++) ctx.fillRect(-16 + i * 7, -36 - Math.sin(time * 0.3 + i) * 2, 5, 5);
+      /* Glowing charge ring + big pips above Pebble */
+      ctx.strokeStyle = "rgba(255,170,60," + (0.45 + P.charge * 0.09) + ")";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 2, 30 + Math.sin(time * 0.35) * 3 + P.charge * 1.6, 0, 7);
+      ctx.stroke();
+      for (let i = 0; i < PHYS.CHARGE_MAX; i++) {
+        ctx.fillStyle = i < P.charge ? "#ffd166" : "rgba(255,255,255,0.28)";
+        const px4 = -25 + i * 10, py4 = -44 - Math.sin(time * 0.3 + i) * 2;
+        ctx.beginPath(); ctx.arc(px4, py4, i < P.charge ? 4.6 : 3.2, 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "900 13px 'Trebuchet MS', sans-serif"; ctx.textAlign = "center";
+      if (P.charge >= 3) ctx.fillText("LET GO!", 0, -58);
     }
   } else {
     /* Running waddle / airborne / idle */
@@ -2423,7 +2817,7 @@ function drawParticles(ctx) {
     const t = 1 - p.life / p.maxLife;
     ctx.globalAlpha = t;
     if (p.kind === "sparkle") {
-      ctx.fillStyle = "#bdf3ff";
+      ctx.fillStyle = ["#7fe7ff", "#ff8fd2", "#ffd166", "#8dffb0", "#c4a6ff"][Math.floor(p.rot * 10) % 5];
       const s = p.size * (0.6 + t);
       ctx.fillRect(p.x - s / 2, p.y - 1.2, s, 2.4);
       ctx.fillRect(p.x - 1.2, p.y - s / 2, 2.4, s);
@@ -2458,8 +2852,8 @@ function render(ctx, view, time) {
   ctx.restore();
   /* Speed lines at full tilt */
   const spd = Player.speed();
-  if (Game.screen === "playing" && spd > 9.5) {
-    ctx.strokeStyle = "rgba(255,255,255," + Math.min(0.5, (spd - 9.5) * 0.11).toFixed(2) + ")";
+  if (Game.screen === "playing" && spd > 10.6) {
+    ctx.strokeStyle = "rgba(255,255,255," + Math.min(0.5, (spd - 10.6) * 0.11).toFixed(2) + ")";
     ctx.lineWidth = 2.4; ctx.lineCap = "round";
     for (let i = 0; i < 12; i++) {
       const ly = hash(i * 7.3 + Math.floor(time / 3)) * view.h;
@@ -2520,7 +2914,21 @@ const UI = {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => el.classList.remove("show"), 1700);
   },
+  _teachKey: "",
+  /* Teaching teaching bar above the buttons. Pass null to hide. `pulse` is
+     "slide", "jump" or null: that button throbs so eyes go to it. */
+  teach(html, pulse) {
+    const key = (html || "") + "|" + (pulse || "");
+    if (key === this._teachKey) return;
+    this._teachKey = key;
+    const el = $("teach-bar");
+    if (html) { el.innerHTML = html; el.classList.add("show"); }
+    else el.classList.remove("show");
+    $("btn-slide").classList.toggle("hint-pulse", pulse === "slide");
+    $("btn-jump").classList.toggle("hint-pulse", pulse === "jump");
+  },
   show(screenId) {
+    if (screenId !== null) this.teach(null, null);
     for (const id of ["screen-title", "screen-zones", "screen-pause", "screen-complete", "screen-gameover", "screen-ending"])
       $(id).classList.toggle("hidden", id !== screenId);
     const inGame = screenId === null || screenId === "screen-pause";
@@ -2553,7 +2961,7 @@ const UI = {
         '<div class="zdesc">' + (locked ? "Finish the zone before this one to unlock it." : def.desc) + "</div>" +
         '<div class="zbest">' + (Game.bestTimes[i]
           ? "Best time " + formatTime(Game.bestTimes[i]) + " · " + Game.bestCrystalPct[i] + "% crystals"
-          : (locked ? "" : "Not finished yet — allow 2-4 minutes")) + "</div>";
+          : (locked ? "" : "Not finished yet — about 1:30 a run")) + "</div>";
       if (!locked) btn.addEventListener("click", () => { AudioSys.init(); Game.startZone(i, true); });
       grid.appendChild(btn);
     });
@@ -2568,6 +2976,7 @@ const Game = {
   combo: 0, comboTimer: 0,
   dropped: [], shake: 0, respawnX: 140, respawnY: TIER_Y[1], deaths: 0,
   unlocked: [true, false, false],   // progress for this session
+  chargeTaught: false, slideTaught: false,   // move teaching, once per session
   bestTimes: [null, null, null],
   bestCrystalPct: [0, 0, 0],
   totalCrystals: 0, lastZoneCrystals: 0, lastZoneTime: 0,
@@ -2586,6 +2995,7 @@ const Game = {
     this.screen = "playing";
     UI.show(null);
     UI.refreshHUD();
+    this.updateTeach();
     UI.toast(ZONE_DEFS[index].name);
   },
 
@@ -2656,7 +3066,7 @@ const Game = {
     $("complete-crystals").textContent = this.crystalsCollected + " / " + this.zone.totalCrystals;
     $("complete-percent").textContent = pct + "%";
     $("complete-best").textContent = formatTime(this.bestTimes[this.zoneIndex]);
-    $("complete-route-note").textContent = pct >= 28
+    $("complete-route-note").textContent = pct >= 22
       ? "Superb exploring — that is a big share of everything all three routes hide."
       : "That is " + pct + "% of the crystals hidden across all three routes. Try the " +
         this.zone.def.routeNames.map(n => n.toLowerCase()).join(", ") + " next time.";
@@ -2696,10 +3106,34 @@ const Game = {
     UI.show("screen-title");
   },
 
+  /* Step-by-step teaching, in the game where it is needed. The
+     charge-dash teaching bar appears whenever Pebble is stopped (including
+     at spawn) until the player has launched one; then a one-off
+     belly-slide teaching bar appears at running speed. Neither nags
+     mid-run, and both stop for the rest of the session once learnt. */
+  updateTeach() {
+    const P = Player;
+    if (!this.chargeTaught) {
+      if (P.state === "charge") {
+        if (P.charge === 0)
+          UI.teach("Keep holding <b>SLIDE</b> \u2014 now <b>TAP JUMP</b> again and again to charge up!", "jump");
+        else if (P.charge < 3)
+          UI.teach("Tap <b>JUMP</b> again\u2026 charge " + P.charge + "/3", "jump");
+        else
+          UI.teach("<b>LET GO of SLIDE</b> to launch!", "slide");
+      } else if (P.state === "ground" && Math.abs(P.gsp) < 1.6) {
+        UI.teach("Try the <b>CHARGE-DASH</b>: stop, then <b>PRESS AND HOLD SLIDE</b>", "slide");
+      } else UI.teach(null, null);
+    } else if (!this.slideTaught && P.state === "ground" && Math.abs(P.gsp) > 6.5) {
+      UI.teach("Tap <b>SLIDE</b> to belly-slide \u2014 fastest downhill!", "slide");
+    } else UI.teach(null, null);
+  },
+
   update() {
     if (this.screen !== "playing") return;
     this.timer++;
     updatePlayer(this.zone);
+    this.updateTeach();
     if (this.screen !== "playing") return; /* hurt / fell may have ended the run */
     updateEntities(this.zone);
     updateParticles();
@@ -2749,7 +3183,8 @@ const canvas = $("game");
 const ctx = canvas.getContext("2d");
 function resize() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = window.innerWidth, h = window.innerHeight;
+  const vv = window.visualViewport;
+  const w = vv ? vv.width : window.innerWidth, h = vv ? vv.height : window.innerHeight;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const aspect = w / h;
@@ -2767,6 +3202,7 @@ function resize() {
   Game.view.offY = (canvas.height - Game.view.h * Game.view.scale) / 2;
 }
 window.addEventListener("resize", resize);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
 window.addEventListener("orientationchange", () => setTimeout(resize, 60));
 
 let lastTime = performance.now();
