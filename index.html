@@ -498,12 +498,19 @@ const AudioSys = {
     /* Music bus with a dotted-eighth echo and a short generated room,
        the two sends that make synthesised parts feel like a band. */
     this.musicBus = this.ctx.createGain();
-    this.musicBus.gain.value = 0.9;
-    this.musicBus.connect(this.master);
+    /* Slightly lower than before: the re-voiced parts sit an octave
+       lower, where they carry more energy, so this keeps the
+       compressor from being pushed into clipping. */
+    this.musicBus.gain.value = 0.82;
+    /* Gentle top-end roll-off over the whole band, like a warm
+       record rather than a bright arcade cabinet. */
+    const warmth = this.ctx.createBiquadFilter();
+    warmth.type = "lowpass"; warmth.frequency.value = 6800; warmth.Q.value = 0.4;
+    this.musicBus.connect(warmth); warmth.connect(this.master);
     const delay = this.ctx.createDelay(1);
     delay.delayTime.value = 0.34;
     const fb = this.ctx.createGain(); fb.gain.value = 0.34;
-    const dFil = this.ctx.createBiquadFilter(); dFil.type = "lowpass"; dFil.frequency.value = 2600;
+    const dFil = this.ctx.createBiquadFilter(); dFil.type = "lowpass"; dFil.frequency.value = 1750;
     const dOut = this.ctx.createGain(); dOut.gain.value = 0.5;
     delay.connect(dFil); dFil.connect(fb); fb.connect(delay);
     dFil.connect(dOut); dOut.connect(this.musicBus);
@@ -518,8 +525,10 @@ const AudioSys = {
       for (let i = 0; i < vLen; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / vLen, 2.6);
     }
     verb.buffer = vBuf;
+    const vFil = this.ctx.createBiquadFilter();
+    vFil.type = "lowpass"; vFil.frequency.value = 2600; vFil.Q.value = 0.4;
     const vOut = this.ctx.createGain(); vOut.gain.value = 0.4;
-    verb.connect(vOut); vOut.connect(this.musicBus);
+    verb.connect(vFil); vFil.connect(vOut); vOut.connect(this.musicBus);
     this.verbSend = this.ctx.createGain(); this.verbSend.gain.value = 0.16;
     this.verbSend.connect(verb);
     /* Shared send buses at three levels, so a voice picks a bus
@@ -543,7 +552,7 @@ const AudioSys = {
     drive.curve = curve;
     drive.connect(this.musicBus);
     this.leadBus = this.ctx.createGain();
-    this.leadBus.gain.value = 1.15;
+    this.leadBus.gain.value = 1.02;
     this.leadBus.connect(drive);
     const nLen = this.ctx.sampleRate;
     this.noiseBuf = this.ctx.createBuffer(1, nLen, this.ctx.sampleRate);
@@ -563,7 +572,12 @@ const AudioSys = {
     if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t + dur);
     g.gain.setValueAtTime(vol || 0.12, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g); g.connect(this.master);
+    /* Every effect voice runs through a lowpass tied to its pitch,
+       so sawtooth effects thud warmly instead of squeaking. */
+    const f = this.ctx.createBiquadFilter();
+    f.type = "lowpass"; f.Q.value = 0.6;
+    f.frequency.value = Math.max(850, Math.min(3000, freq * 4));
+    o.connect(f); f.connect(g); g.connect(this.master);
     o.start(t); o.stop(t + dur + 0.02);
   },
   noise(dur, vol, delay) {
@@ -575,23 +589,23 @@ const AudioSys = {
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
     const src = this.ctx.createBufferSource(); src.buffer = buf;
     const g = this.ctx.createGain(); g.gain.value = vol || 0.08;
-    const f = this.ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1800;
+    const f = this.ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1350;
     src.connect(f); f.connect(g); g.connect(this.master);
     src.start(t);
   },
-  jump()    { this.tone(320, 0.18, "triangle", 0.10, 720); this.tone(640, 0.14, "sine", 0.04, 1180); },
-  crystal(n){ const base = 880 + Math.min(n, 12) * 40; this.tone(base, 0.12, "sine", 0.12); this.tone(base * 1.5, 0.16, "sine", 0.09, null, 0.05); },
-  spring()  { this.tone(240, 0.22, "triangle", 0.12, 980); },
-  boost()   { this.noise(0.25, 0.10); this.tone(440, 0.25, "sawtooth", 0.05, 990); },
-  hurt()    { this.tone(520, 0.25, "sawtooth", 0.10, 140); this.noise(0.15, 0.08); },
-  scatter() { for (let i = 0; i < 5; i++) this.tone(1200 + Math.random() * 700, 0.1, "sine", 0.06, null, i * 0.04); },
-  enemy()   { this.tone(700, 0.14, "triangle", 0.12, 180); this.noise(0.1, 0.07); },
-  charge(n) { this.tone(300 + n * 90, 0.09, "triangle", 0.10); },
-  launch()  { this.noise(0.35, 0.12); this.tone(300, 0.35, "sawtooth", 0.06, 1100); },
-  checkpoint(){ this.tone(660, 0.12, "sine", 0.11); this.tone(990, 0.2, "sine", 0.11, null, 0.1); },
-  crack()   { this.noise(0.12, 0.09); },
-  goal()    { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, 0.22, "triangle", 0.14, null, i * 0.13)); },
-  over()    { [392, 370, 349, 311].forEach((f, i) => this.tone(f, 0.3, "triangle", 0.12, null, i * 0.22)); },
+  jump()    { this.tone(235, 0.18, "triangle", 0.10, 515); this.tone(470, 0.14, "sine", 0.03, 760); },
+  crystal(n){ const base = 615 + Math.min(n, 12) * 25; this.tone(base, 0.12, "sine", 0.11); this.tone(base * 1.5, 0.15, "sine", 0.06, null, 0.05); },
+  spring()  { this.tone(185, 0.22, "triangle", 0.12, 660); },
+  boost()   { this.noise(0.25, 0.09); this.tone(295, 0.25, "sawtooth", 0.045, 640); },
+  hurt()    { this.tone(335, 0.25, "sawtooth", 0.10, 108); this.noise(0.15, 0.07); },
+  scatter() { for (let i = 0; i < 5; i++) this.tone(745 + Math.random() * 400, 0.1, "sine", 0.055, null, i * 0.04); },
+  enemy()   { this.tone(475, 0.14, "triangle", 0.12, 148); this.noise(0.1, 0.06); },
+  charge(n) { this.tone(215 + n * 52, 0.09, "triangle", 0.10); },
+  launch()  { this.noise(0.35, 0.11); this.tone(215, 0.35, "sawtooth", 0.055, 745); },
+  checkpoint(){ this.tone(494, 0.12, "sine", 0.11); this.tone(740, 0.2, "sine", 0.10, null, 0.1); },
+  crack()   { this.noise(0.12, 0.08); },
+  goal()    { [392, 494, 587, 784, 587, 784].forEach((f, i) => this.tone(f, 0.22, "triangle", 0.13, null, i * 0.13)); },
+  over()    { [330, 311, 294, 262].forEach((f, i) => this.tone(f, 0.3, "triangle", 0.12, null, i * 0.22)); },
   /* ================= MUSIC =================
      Four original tracks produced as genre records, not chiptune:
      a funk rhythm section, a disco string-and-guitar arrangement,
@@ -735,7 +749,7 @@ const AudioSys = {
   snare(t, vol) {
     const v = vol || 0.26;
     this.drumNoise(t, 0.17, v, "bandpass", 1850, 0.55);
-    this.drumNoise(t, 0.06, v * 0.55, "highpass", 5200);
+    this.drumNoise(t, 0.06, v * 0.42, "highpass", 4100);
     this.voice("triangle", 192, t, 0.10, v * 0.55, { slideTo: 148, slideDur: 0.06 });
   },
   clap(t, vol) {
@@ -744,18 +758,18 @@ const AudioSys = {
     this.drumNoise(t + 0.033, 0.22, v * 0.8, "bandpass", 1250, 1.4);
   },
   hat(t, open, vol) {
-    this.drumNoise(t, open ? 0.34 : 0.05, vol || 0.10, "highpass", 7800);
+    this.drumNoise(t, open ? 0.34 : 0.05, (vol || 0.10) * 0.88, "highpass", 6300);
     if (open || (vol || 0) > 0.09)  /* metallic shimmer layer on accents */
-      this.drumNoise(t, open ? 0.22 : 0.035, (vol || 0.10) * 0.5, "bandpass", 10200, 2.2);
+      this.drumNoise(t, open ? 0.22 : 0.035, (vol || 0.10) * 0.3, "bandpass", 8100, 2.2);
   },
   tambourine(t, vol) {
-    this.drumNoise(t, 0.09, vol, "highpass", 6800, 0.7, 0.012);
-    this.drumNoise(t + 0.018, 0.07, vol * 0.7, "bandpass", 9100, 2.4);
+    this.drumNoise(t, 0.09, vol * 0.9, "highpass", 5500, 0.7, 0.012);
+    this.drumNoise(t + 0.018, 0.07, vol * 0.45, "bandpass", 7400, 2.4);
   },
-  shaker(t, vol) { this.drumNoise(t, 0.075, vol, "highpass", 6200, 0.7, 0.016); },
+  shaker(t, vol) { this.drumNoise(t, 0.075, vol * 0.92, "highpass", 4900, 0.7, 0.016); },
   rim(t, vol) {
-    this.voice("triangle", 1720, t, 0.045, vol || 0.075, { filter: "bandpass", fFrom: 1750, q: 7 });
-    this.drumNoise(t, 0.02, 0.03, "highpass", 4200);
+    this.voice("triangle", 1390, t, 0.045, vol || 0.075, { filter: "bandpass", fFrom: 1420, q: 7 });
+    this.drumNoise(t, 0.02, 0.024, "highpass", 3400);
   },
   conga(t, high, vol) {
     const f = high ? 235 : 178;
@@ -767,16 +781,16 @@ const AudioSys = {
     this.voice("sine", f * 1.18, t, 0.13, vol, { slideTo: f, slideDur: 0.05, sustain: 0.25, decay: 0.05 });
   },
   cowbell(t, vol) {
-    this.voice("triangle", 587, t, 0.16, vol, { filter: "bandpass", fFrom: 820, q: 2.5 });
-    this.voice("triangle", 845, t, 0.12, vol * 0.8, { filter: "bandpass", fFrom: 1100, q: 2.5 });
+    this.voice("triangle", 523, t, 0.16, vol, { filter: "bandpass", fFrom: 720, q: 2.5 });
+    this.voice("triangle", 740, t, 0.12, vol * 0.7, { filter: "bandpass", fFrom: 920, q: 2.5 });
   },
   ride(t, vol) {
-    this.drumNoise(t, 0.28, vol, "highpass", 8600);
-    this.drumNoise(t, 0.16, vol * 0.8, "bandpass", 6900, 3.5);
+    this.drumNoise(t, 0.28, vol * 0.9, "highpass", 6900);
+    this.drumNoise(t, 0.16, vol * 0.55, "bandpass", 5600, 3.5);
   },
   crash(t) {
-    this.drumNoise(t, 1.15, 0.12, "highpass", 5200);
-    this.drumNoise(t, 0.7, 0.07, "bandpass", 7600, 1.8);
+    this.drumNoise(t, 1.15, 0.10, "highpass", 4100);
+    this.drumNoise(t, 0.7, 0.05, "bandpass", 6000, 1.8);
   },
   tom(t, freq) { this.voice("sine", freq * 1.3, t, 0.24, 0.22, { slideTo: freq * 0.66, slideDur: 0.12, sustain: 0.3, decay: 0.1 }); },
   /* Warm, rounded bass: sine weight underneath, a filtered
@@ -785,9 +799,9 @@ const AudioSys = {
     const f = this.mf(midi), vol = accent ? 0.34 : 0.27;
     if (style === "slap") {
       this.voice("sine", f, t, dur, vol + 0.10, { sustain: 0.55, decay: 0.07 });
-      this.voice("triangle", f, t, dur, vol * 0.85, { filter: "lowpass", fFrom: 2400, fTo: 380, q: 2.2, fDur: 0.09 });
-      this.voice("sawtooth", f * 2, t, Math.min(dur, 0.08), 0.055, { filter: "lowpass", fFrom: 2900, fTo: 800, fDur: 0.06 });
-      this.drumNoise(t, 0.022, 0.045, "highpass", 3800);
+      this.voice("triangle", f, t, dur, vol * 0.85, { filter: "lowpass", fFrom: 1750, fTo: 340, q: 2.2, fDur: 0.09 });
+      this.voice("sawtooth", f * 2, t, Math.min(dur, 0.08), 0.04, { filter: "lowpass", fFrom: 2050, fTo: 650, fDur: 0.06 });
+      this.drumNoise(t, 0.022, 0.035, "highpass", 3000);
     } else if (style === "round") { /* upright-ish Latin tumbao */
       this.voice("sine", f, t, dur, vol + 0.12, { sustain: 0.6, decay: 0.1 });
       this.voice("triangle", f * 2, t, dur * 0.75, 0.075, { filter: "lowpass", fFrom: 1400, fTo: 500 });
@@ -809,52 +823,52 @@ const AudioSys = {
     if (style === "brass") {
       notes.forEach((n, i) => {
         const f = this.mf(n);
-        this.voice("sawtooth", f, t, dur, vol, { detune: -5, glideFrom: f * 0.982, filter: "lowpass", fFrom: 820, fTo: 2350, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, verb: 0.5, pan: spread(i) * 0.6 });
-        this.voice("sawtooth", f, t, dur, vol * 0.75, { detune: 6, glideFrom: f * 0.982, filter: "lowpass", fFrom: 820, fTo: 2150, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, pan: spread(i) * 0.6 });
+        this.voice("sawtooth", f, t, dur, vol, { detune: -5, glideFrom: f * 0.982, filter: "lowpass", fFrom: 600, fTo: 1450, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, verb: 0.5, pan: spread(i) * 0.6 });
+        this.voice("sawtooth", f, t, dur, vol * 0.75, { detune: 6, glideFrom: f * 0.982, filter: "lowpass", fFrom: 600, fTo: 1350, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, pan: spread(i) * 0.6 });
       });
     } else if (style === "rhodes") {
       notes.forEach((n, i) => {
         const f = this.mf(n);
         this.voice("sine", f, t, dur, vol, { attack: 0.005, sustain: 0.42, decay: 0.22, verb: 0.55, pan: spread(i) });
-        this.voice("sine", f * 3.98, t, Math.min(dur, 0.22), vol * 0.30, { pan: spread(i) }); /* tine */
-        this.voice("triangle", f * 2, t, dur * 0.55, vol * 0.26, { pan: spread(i) });
+        this.voice("sine", f * 3.98, t, Math.min(dur, 0.22), vol * 0.13, { pan: spread(i) }); /* tine */
+        this.voice("triangle", f * 2, t, dur * 0.55, vol * 0.17, { pan: spread(i) });
       });
-    } else if (style === "piano") { /* house piano stab / montuno comp */
+    } else if (style === "piano") { /* house piano stab, voiced low and warm */
       notes.forEach((n, i) => {
-        const f = this.mf(n + 12);
-        this.voice("triangle", f, t, dur, vol, { filter: "lowpass", fFrom: 3400, fTo: 1100, sustain: 0.4, decay: 0.14, verb: 0.3, pan: spread(i), bus: this.duckBus });
-        this.voice("sine", f * 2, t, dur * 0.5, vol * 0.32, { pan: spread(i), bus: this.duckBus });
-        this.drumNoise(t, 0.015, vol * 0.18, "highpass", 5000);
+        const f = this.mf(n);
+        this.voice("triangle", f, t, dur, vol * 1.12, { filter: "lowpass", fFrom: 1850, fTo: 720, sustain: 0.4, decay: 0.14, verb: 0.3, pan: spread(i), bus: this.duckBus });
+        this.voice("sine", f * 2, t, dur * 0.5, vol * 0.18, { pan: spread(i), bus: this.duckBus });
+        this.drumNoise(t, 0.015, vol * 0.12, "highpass", 3600);
       });
     } else if (style === "organ") { /* Hammond drawbars under the funk */
       notes.forEach((n, i) => {
         const f = this.mf(n);
         this.voice("sine", f, t, dur, vol, { attack: 0.03, sustain: 0.9, decay: 0.05, verb: 0.4, pan: spread(i) * 0.7 });
-        this.voice("sine", f * 2, t, dur, vol * 0.5, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
-        this.voice("sine", f * 3, t, dur, vol * 0.22, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
+        this.voice("sine", f * 2, t, dur, vol * 0.36, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
+        this.voice("sine", f * 3, t, dur, vol * 0.11, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
       });
-    } else if (style === "strings") { /* disco string section */
+    } else if (style === "strings") { /* disco strings, low section voicing */
       notes.forEach((n, i) => {
-        const f = this.mf(n + 12);
+        const f = this.mf(n);
         const atk = Math.min(0.16, dur * 0.35);
-        this.voice("sawtooth", f, t, dur, vol, { detune: -8, vibrato: 14, vibratoRate: 5.8, filter: "lowpass", fFrom: 2600, fTo: 1650, attack: atk, sustain: 0.85, decay: 0.12, verb: 0.6, pan: spread(i), bus: this.duckBus });
-        this.voice("sawtooth", f, t, dur, vol * 0.85, { detune: 8, vibrato: 14, vibratoRate: 6.1, filter: "lowpass", fFrom: 2600, fTo: 1650, attack: atk, sustain: 0.85, decay: 0.12, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol, { detune: -8, vibrato: 14, vibratoRate: 5.8, filter: "lowpass", fFrom: 1450, fTo: 920, attack: atk, sustain: 0.85, decay: 0.12, verb: 0.6, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol * 0.85, { detune: 8, vibrato: 14, vibratoRate: 6.1, filter: "lowpass", fFrom: 1450, fTo: 920, attack: atk, sustain: 0.85, decay: 0.12, pan: spread(i), bus: this.duckBus });
       });
     } else if (style === "pad") { /* warm house pad, pumps with the kick */
       notes.forEach((n, i) => {
         const f = this.mf(n);
-        this.voice("sawtooth", f, t, dur, vol, { detune: -9, filter: "lowpass", fFrom: 1450, fTo: 850, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, verb: 0.65, pan: spread(i), bus: this.duckBus });
-        this.voice("sawtooth", f, t, dur, vol, { detune: 9, filter: "lowpass", fFrom: 1450, fTo: 850, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
-        this.voice("sine", f * 2, t, dur, vol * 0.35, { attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol, { detune: -9, filter: "lowpass", fFrom: 1020, fTo: 610, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, verb: 0.65, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol, { detune: 9, filter: "lowpass", fFrom: 1020, fTo: 610, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
+        this.voice("sine", f * 2, t, dur, vol * 0.18, { attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
       });
     } else { /* chick: muted rhythm-guitar chop, pick noise and all.
        Three strings, one voice each — it plays 16ths, so it stays lean. */
       notes.slice(0, 3).forEach((n, i) => {
-        const f = this.mf(n + 12);
-        this.voice("sawtooth", f, t + i * 0.004, 0.075, vol * 1.25,
-          { detune: (i - 1) * 5, filter: "bandpass", fFrom: 1750, fTo: 850, q: 1.15, fDur: 0.06 });
+        const f = this.mf(n);
+        this.voice("sawtooth", f, t + i * 0.004, 0.075, vol * 1.35,
+          { detune: (i - 1) * 5, filter: "bandpass", fFrom: 980, fTo: 540, q: 1.15, fDur: 0.06 });
       });
-      this.drumNoise(t, 0.018, vol * 0.5, "highpass", 4600);
+      this.drumNoise(t, 0.018, vol * 0.35, "highpass", 3400);
     }
   },
   /* Lead voices with phrasing: notes glide into each other when
@@ -866,35 +880,35 @@ const AudioSys = {
     const glide = prev && t - prev.end < 0.16 && Math.abs(prev.freq - f) > 2 ? prev.freq : null;
     this._lastLead = { freq: f, end: t + dur };
     if (style === "guitar") { /* wah guitar through the driven lead bus */
-      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 22, filter: "bandpass", fFrom: 560, fTo: 2050, q: 3.2, fDur: Math.min(dur, 0.32), sustain: 0.62, decay: 0.16, echo: 0.55, verb: 0.35, bus: this.leadBus });
-      this.voice("triangle", f, t, dur, vol * 0.55, { glideFrom: glide, vibrato: 22, filter: "lowpass", fFrom: 2400, fTo: 1100, sustain: 0.62, decay: 0.16, bus: this.leadBus });
+      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 22, filter: "bandpass", fFrom: 370, fTo: 1220, q: 2.4, fDur: Math.min(dur, 0.32), sustain: 0.62, decay: 0.16, echo: 0.55, verb: 0.35, bus: this.leadBus });
+      this.voice("triangle", f, t, dur, vol * 0.6, { glideFrom: glide, vibrato: 22, filter: "lowpass", fFrom: 1350, fTo: 680, sustain: 0.62, decay: 0.16, bus: this.leadBus });
     } else if (style === "vibes") {
       this.voice("sine", f, t, Math.max(dur, 0.55), vol, { vibrato: 7, vibratoRate: 4.6, sustain: 0.35, decay: 0.3, echo: 0.5, verb: 0.75 });
-      this.voice("sine", f * 4, t, 0.16, vol * 0.20);
-      this.voice("triangle", f * 2, t, Math.max(dur, 0.42), vol * 0.28, { sustain: 0.35, decay: 0.25 });
+      this.voice("sine", f * 4, t, 0.16, vol * 0.07);
+      this.voice("triangle", f * 2, t, Math.max(dur, 0.42), vol * 0.18, { sustain: 0.35, decay: 0.25 });
     } else { /* big detuned synth lead for the summit */
-      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 16, detune: -8, filter: "lowpass", fFrom: 2950, fTo: 1450, sustain: 0.78, decay: 0.14, echo: 0.65, verb: 0.45, bus: this.leadBus });
-      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 16, detune: 8, filter: "lowpass", fFrom: 2950, fTo: 1450, sustain: 0.78, decay: 0.14, bus: this.leadBus });
-      this.voice("triangle", f / 2, t, dur, vol * 0.5, { glideFrom: glide ? glide / 2 : null, filter: "lowpass", fFrom: 820, fTo: 460, sustain: 0.78, decay: 0.14, bus: this.leadBus });
+      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 16, detune: -8, filter: "lowpass", fFrom: 1650, fTo: 880, sustain: 0.78, decay: 0.14, echo: 0.65, verb: 0.45, bus: this.leadBus });
+      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 16, detune: 8, filter: "lowpass", fFrom: 1650, fTo: 880, sustain: 0.78, decay: 0.14, bus: this.leadBus });
+      this.voice("triangle", f / 2, t, dur, vol * 0.34, { glideFrom: glide ? glide / 2 : null, filter: "lowpass", fFrom: 520, fTo: 320, sustain: 0.78, decay: 0.14, bus: this.leadBus });
     }
   },
   /* A soft synth pluck for house arpeggios — filter envelope, not
      a square-wave arpeggio. */
   pluckNote(midi, t, vol) {
     this.voice("sawtooth", this.mf(midi), t, 0.24, (vol || 0.07) * 1.2,
-      { filter: "lowpass", fFrom: 3100, fTo: 520, q: 2.2, fDur: 0.16, sustain: 0.3, decay: 0.1, echo: 0.6, verb: 0.3, bus: this.duckBus });
+      { filter: "lowpass", fFrom: 1650, fTo: 430, q: 2.0, fDur: 0.16, sustain: 0.3, decay: 0.1, echo: 0.6, verb: 0.3, bus: this.duckBus });
   },
   /* Piano montuno figure: syncopated chord tones, the engine of
      the Latin track. Pattern rotates through the voicing. */
   montunoNote(chord, t, idx, vol) {
     const notes = this.chordVoicing(chord);
-    const n = notes[idx % notes.length] + 12;
+    const n = notes[idx % notes.length];
     const f = this.mf(n);
-    this.voice("triangle", f, t, 0.34, vol, { filter: "lowpass", fFrom: 3200, fTo: 1000, sustain: 0.38, decay: 0.16, verb: 0.35, pan: (idx % 3 - 1) * 0.3 });
-    this.voice("sine", f * 2, t, 0.16, vol * 0.3, { pan: (idx % 3 - 1) * 0.3 });
-    if (idx % 4 === 2) { /* octave doubling on the turn of the figure */
-      const f2 = this.mf(notes[(idx + 2) % notes.length] + 12);
-      this.voice("triangle", f2, t, 0.3, vol * 0.7, { filter: "lowpass", fFrom: 3200, fTo: 1000, sustain: 0.38, decay: 0.16, verb: 0.3 });
+    this.voice("triangle", f, t, 0.34, vol * 1.12, { filter: "lowpass", fFrom: 1750, fTo: 680, sustain: 0.38, decay: 0.16, verb: 0.35, pan: (idx % 3 - 1) * 0.3 });
+    this.voice("sine", f * 2, t, 0.16, vol * 0.16, { pan: (idx % 3 - 1) * 0.3 });
+    if (idx % 4 === 2) { /* answering chord tone on the turn of the figure */
+      const f2 = this.mf(notes[(idx + 2) % notes.length]);
+      this.voice("triangle", f2, t, 0.3, vol * 0.75, { filter: "lowpass", fFrom: 1750, fTo: 680, sustain: 0.38, decay: 0.16, verb: 0.3 });
     }
   },
   /* Sidechain pump: dip the duck bus under a kick and let it
@@ -1025,7 +1039,7 @@ const AudioSys = {
         const iv = this.CHORDS[chord[1]];
         const seq = [0, 1, 2, 3, 2, 1, 2, 3, 0, 1, 2, 3, 4, 3, 2, 1];
         const idx = seq[s] % iv.length;
-        this.pluckNote(root + 24 + iv[idx] + (s >= 12 ? 12 : 0), t, chorus ? 0.052 : 0.062);
+        this.pluckNote(root + 12 + iv[idx] + (s >= 12 ? 12 : 0), t, chorus ? 0.05 : 0.06);
       }
     }
 
@@ -1038,11 +1052,17 @@ const AudioSys = {
       const note = phrase.find(n => n[0] === phraseStep);
       if (note) {
         const dur = spb * note[2] * 0.98;
-        this.leadNote(note[1], t, dur, track.lead, 0.155);
+        /* Leads sound an octave below the written line: the same
+           melodies, but in the warm register a funk guitar, disco
+           lead, vibraphone or house synth actually sits in on a
+           record, instead of shrilling over the top of the band.
+           The pickup below already sat in this register, so it now
+           leads straight into the verse at pitch. */
+        this.leadNote(note[1] - 12, t, dur, track.lead, 0.16);
         if (chorus && genre !== "latin") {
           const keep = this._lastLead;
           this._lastLead = null;
-          this.leadNote(note[1] - 5, t, dur, track.lead, 0.06);  /* harmony a fourth below */
+          this.leadNote(note[1] - 17, t, dur, track.lead, 0.048);  /* harmony a fourth below the lead */
           this._lastLead = keep;
         }
       }
@@ -4208,7 +4228,11 @@ const Game = {
       this.crystals = 0;
       AudioSys.hurt(); AudioSys.scatter();
       Player.invincible = 125;
-      this.shake = 6;
+      /* No screen shake or flash on a hit: the scattered crystals,
+         Pebble's own invincibility blink and the sound are the
+         whole feedback. Clear any leftover shake so the map
+         itself stays perfectly still. */
+      this.shake = 0;
       becomeAirborne(awayDir * 4.6, -7.2);
       Player.facing = -awayDir;
       UI.refreshHUD();
@@ -4222,7 +4246,7 @@ const Game = {
     if (this.screen !== "playing") return;
     this.deaths++;
     this.lives--;
-    this.shake = 7;
+    this.shake = 0;   /* losing a life never shakes or flashes the map */
     this.dropped = [];
     UI.refreshHUD();
     if (this.lives <= 0) {
