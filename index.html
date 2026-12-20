@@ -36,7 +36,7 @@
   }
   .pill .gem { color: #7fe7ff; text-shadow: 0 0 8px rgba(110,230,255,.95); }
   .pill .heart { color: #ff8fa3; }
-  /* The timer is deliberately big: every zone is about a 1:30 run. */
+  /* The timer is deliberately big: every zone is about a 1:20 run. */
   #hud-time {
     font-size: 24px; font-variant-numeric: tabular-nums; letter-spacing: .04em;
     padding: 5px 18px 7px; color: #fff;
@@ -56,7 +56,7 @@
   #progress-fill {
     height: 100%; width: 0%;
     background: linear-gradient(90deg, #39d0c4, #7fe7ff 55%, #ffd166);
-    border-radius: 999px; transition: width .3s linear;
+    border-radius: 999px;
   }
   #progress-pct { font-size: 12.5px; font-weight: 800; min-width: 38px; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
   #hud-spacer { flex: 1; }
@@ -480,21 +480,85 @@ const PHYS = {
 
 /* ================= 2. AUDIO (all generated, nothing sampled) ================= */
 const AudioSys = {
-  ctx: null, master: null, muted: false, musicTimer: 0, step: 0, zone: 0,
+  ctx: null, master: null, muted: false, step: 0, zone: 0,
+  trackKey: null, nextTime: 0, musicBus: null, delaySend: null, verbSend: null, noiseBuf: null,
+  duckBus: null, leadBus: null, echoBuses: null, verbBuses: null, musicMode: null, _lastLead: null,
   init() {
     if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     this.ctx = new AC();
+    const comp = this.ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 5;
+    comp.attack.value = 0.003; comp.release.value = 0.18;
+    comp.connect(this.ctx.destination);
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.5;
-    this.master.connect(this.ctx.destination);
+    this.master.gain.value = 0.55;
+    this.master.connect(comp);
+    /* Music bus with a dotted-eighth echo and a short generated room,
+       the two sends that make synthesised parts feel like a band. */
+    this.musicBus = this.ctx.createGain();
+    this.musicBus.gain.value = 0.9;
+    this.musicBus.connect(this.master);
+    const delay = this.ctx.createDelay(1);
+    delay.delayTime.value = 0.34;
+    const fb = this.ctx.createGain(); fb.gain.value = 0.34;
+    const dFil = this.ctx.createBiquadFilter(); dFil.type = "lowpass"; dFil.frequency.value = 2600;
+    const dOut = this.ctx.createGain(); dOut.gain.value = 0.5;
+    delay.connect(dFil); dFil.connect(fb); fb.connect(delay);
+    dFil.connect(dOut); dOut.connect(this.musicBus);
+    this.delayNode = delay;
+    this.delaySend = this.ctx.createGain(); this.delaySend.gain.value = 0.22;
+    this.delaySend.connect(delay);
+    const verb = this.ctx.createConvolver();
+    const vLen = Math.floor(this.ctx.sampleRate * 1.1);
+    const vBuf = this.ctx.createBuffer(2, vLen, this.ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = vBuf.getChannelData(ch);
+      for (let i = 0; i < vLen; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / vLen, 2.6);
+    }
+    verb.buffer = vBuf;
+    const vOut = this.ctx.createGain(); vOut.gain.value = 0.4;
+    verb.connect(vOut); vOut.connect(this.musicBus);
+    this.verbSend = this.ctx.createGain(); this.verbSend.gain.value = 0.16;
+    this.verbSend.connect(verb);
+    /* Shared send buses at three levels, so a voice picks a bus
+       instead of allocating its own send gain every note. */
+    this.echoBuses = [0.10, 0.28, 0.55].map(v => {
+      const b = this.ctx.createGain(); b.gain.value = v; b.connect(this.delaySend); return b;
+    });
+    this.verbBuses = [0.12, 0.32, 0.60].map(v => {
+      const b = this.ctx.createGain(); b.gain.value = v; b.connect(this.verbSend); return b;
+    });
+    /* Sidechain bus: pads, strings and plucks route through here and
+       dip under every house kick, the way a dance record pumps. */
+    this.duckBus = this.ctx.createGain();
+    this.duckBus.gain.value = 1;
+    this.duckBus.connect(this.musicBus);
+    /* Lead bus with a touch of soft saturation, so guitar and synth
+       leads sing instead of buzzing like a chip voice. */
+    const drive = this.ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(1.7 * x) * 0.82; }
+    drive.curve = curve;
+    drive.connect(this.musicBus);
+    this.leadBus = this.ctx.createGain();
+    this.leadBus.gain.value = 1.15;
+    this.leadBus.connect(drive);
+    const nLen = this.ctx.sampleRate;
+    this.noiseBuf = this.ctx.createBuffer(1, nLen, this.ctx.sampleRate);
+    const nd = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < nLen; i++) nd[i] = Math.random() * 2 - 1;
+    /* The sequencer runs on its own timer, not inside the render
+       loop, so a dropped frame never bunches the music up and
+       scheduling work never lands in the frame budget. */
+    setInterval(() => this.scheduleAhead(), 25);
   },
   tone(freq, dur, type, vol, slideTo, delay) {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime + (delay || 0);
     const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-    o.type = type || "square";
+    o.type = type || "triangle";
     o.frequency.setValueAtTime(freq, t);
     if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t + dur);
     g.gain.setValueAtTime(vol || 0.12, t);
@@ -515,41 +579,505 @@ const AudioSys = {
     src.connect(f); f.connect(g); g.connect(this.master);
     src.start(t);
   },
-  jump()    { this.tone(320, 0.18, "square", 0.07, 720); },
+  jump()    { this.tone(320, 0.18, "triangle", 0.10, 720); this.tone(640, 0.14, "sine", 0.04, 1180); },
   crystal(n){ const base = 880 + Math.min(n, 12) * 40; this.tone(base, 0.12, "sine", 0.12); this.tone(base * 1.5, 0.16, "sine", 0.09, null, 0.05); },
-  spring()  { this.tone(240, 0.22, "square", 0.09, 980); },
+  spring()  { this.tone(240, 0.22, "triangle", 0.12, 980); },
   boost()   { this.noise(0.25, 0.10); this.tone(440, 0.25, "sawtooth", 0.05, 990); },
   hurt()    { this.tone(520, 0.25, "sawtooth", 0.10, 140); this.noise(0.15, 0.08); },
   scatter() { for (let i = 0; i < 5; i++) this.tone(1200 + Math.random() * 700, 0.1, "sine", 0.06, null, i * 0.04); },
-  enemy()   { this.tone(700, 0.14, "square", 0.09, 180); this.noise(0.1, 0.07); },
-  charge(n) { this.tone(300 + n * 90, 0.09, "square", 0.07); },
+  enemy()   { this.tone(700, 0.14, "triangle", 0.12, 180); this.noise(0.1, 0.07); },
+  charge(n) { this.tone(300 + n * 90, 0.09, "triangle", 0.10); },
   launch()  { this.noise(0.35, 0.12); this.tone(300, 0.35, "sawtooth", 0.06, 1100); },
   checkpoint(){ this.tone(660, 0.12, "sine", 0.11); this.tone(990, 0.2, "sine", 0.11, null, 0.1); },
   crack()   { this.noise(0.12, 0.09); },
   goal()    { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, 0.22, "triangle", 0.14, null, i * 0.13)); },
   over()    { [392, 370, 349, 311].forEach((f, i) => this.tone(f, 0.3, "triangle", 0.12, null, i * 0.22)); },
-  /* Original chiptune loops: a little melody + bass per zone.
-     Notes are semitone offsets from A; 0 = rest. */
-  TUNES: [
-    { root: 220, tempo: 0.21, lead: [12,0,16,19, 16,0,12,9, 12,0,16,19, 21,19,16,0, 12,0,16,19, 16,0,14,12, 9,0,12,14, 12,0,0,0],
-      bass: [0,0,7,0, 5,0,7,0, 0,0,7,0, 9,0,7,0, 0,0,7,0, 5,0,7,0, 2,0,4,0, 0,0,0,0] },
-    { root: 196, tempo: 0.24, lead: [12,0,0,15, 0,12,0,10, 12,0,0,17, 15,0,12,0, 10,0,0,12, 0,15,0,12, 10,0,8,0, 7,0,0,0],
-      bass: [0,0,0,10, 0,0,8,0, 0,0,0,10, 12,0,10,0, 8,0,0,8, 0,0,10,0, 3,0,5,0, 0,0,0,0] },
-    { root: 247, tempo: 0.20, lead: [16,19,21,19, 16,0,14,16, 19,0,21,24, 21,19,16,0, 14,16,19,16, 14,0,12,14, 16,0,19,21, 19,0,0,0],
-      bass: [0,0,12,0, 7,0,12,0, 5,0,12,0, 7,0,9,0, 2,0,9,0, 7,0,9,0, 0,0,7,0, 12,0,0,0] },
-  ],
-  updateMusic(dt, playing) {
-    if (!this.ctx || this.muted || !playing) return;
-    this.musicTimer -= dt;
-    if (this.musicTimer > 0) return;
-    const tune = this.TUNES[this.zone] || this.TUNES[0];
-    this.musicTimer = tune.tempo;
-    const i = this.step % tune.lead.length;
-    const semi = n => tune.root * Math.pow(2, n / 12);
-    if (tune.lead[i]) this.tone(semi(tune.lead[i]), tune.tempo * 0.92, "triangle", 0.075);
-    if (tune.bass[i]) this.tone(semi(tune.bass[i] - 12), tune.tempo * 0.95, "sine", 0.11);
-    if (i % 2 === 1) this.noise(0.03, 0.015);
-    this.step++;
+  /* ================= MUSIC =================
+     Four original tracks produced as genre records, not chiptune:
+     a funk rhythm section, a disco string-and-guitar arrangement,
+     a Latin jazz-fusion band with congas and piano montuno, and a
+     sidechained house production. No square-wave chip voices —
+     leads are filtered saws with vibrato and portamento through a
+     touch of saturation, keys are Rhodes-style, bass is warm and
+     rounded, and every groove swings or pumps the way its genre
+     should. Every melody, bassline and chord progression here is
+     composed for Pebble — nothing is sampled or borrowed.
+
+     Each track is a 16-bar song form that loops seamlessly:
+       bars 0-1   intro (groove + chords, lead rests)
+       bars 2-5   verse (lead melody A)
+       bars 6-9   chorus (lead melody B + harmony + brass answers)
+       bars 10-13 verse again (melody A, extra answers)
+       bars 14-15 turnaround (stabs + drum fill back to the top)
+     Chords are [bass root MIDI note, quality]; lead notes are
+     [step in the 4-bar phrase, MIDI note, length in 16ths].
+     A lookahead scheduler plays 16th-note steps sample-accurately,
+     so the groove never drifts with the frame rate. */
+  CHORDS: {
+    m: [0, 3, 7], M: [0, 4, 7], m7: [0, 3, 7, 10], M7: [0, 4, 7, 11],
+    "7": [0, 4, 7, 10], "9": [0, 4, 7, 10, 14], m9: [0, 3, 7, 10, 14],
+    M9: [0, 4, 7, 11, 14], "13": [0, 4, 7, 10, 14], sus: [0, 5, 7, 10],
+  },
+  TRACKS: {
+    /* Title: cheeky E-minor funk — slap bass, wah lead, brass stabs. */
+    title: { bpm: 114, genre: "funk", lead: "guitar", swing: 0.13,
+      prog: [[40,"m7"],[40,"m7"],[36,"M7"],[38,"9"],[40,"m7"],[40,"m7"],[45,"m7"],[47,"7"],
+             [40,"m7"],[43,"M7"],[36,"M7"],[38,"9"],[40,"m7"],[45,"m7"],[47,"7"],[47,"7"]],
+      leadA: [[0,76,3],[3,74,2],[6,72,2],[8,74,4],[12,71,2],[14,72,2],[16,74,3],[20,78,2],[22,76,2],[24,74,6],[30,71,2],
+              [32,76,2],[34,79,2],[36,76,2],[38,74,2],[40,71,4],[44,69,2],[46,71,2],[48,72,3],[51,71,2],[54,69,2],[56,67,4],[60,64,4]],
+      leadB: [[0,81,3],[3,79,2],[6,76,2],[8,79,4],[12,81,4],[16,83,3],[19,81,2],[22,79,2],[24,78,6],[30,75,2],
+              [32,76,2],[34,79,2],[36,83,2],[38,81,2],[40,79,4],[44,76,2],[46,74,2],[48,74,3],[51,71,2],[54,74,2],[56,79,6],[62,76,2]] },
+    /* Ice Shelf: A-dorian disco-funk — four-on-the-floor, octave bass,
+       string pads, wah lead and brass. Sunshine on the ice. */
+    0: { bpm: 118, genre: "disco", lead: "guitar", swing: 0.07,
+      prog: [[45,"m7"],[45,"m7"],[41,"M7"],[43,"9"],[45,"m7"],[45,"m7"],[50,"m7"],[40,"7"],
+             [45,"m7"],[48,"M7"],[41,"M7"],[43,"9"],[45,"m7"],[50,"m7"],[40,"7"],[40,"7"]],
+      leadA: [[0,77,3],[3,76,2],[6,72,2],[8,69,4],[12,72,2],[14,74,2],[16,74,3],[20,79,2],[22,77,2],[24,74,6],[30,71,2],
+              [32,72,2],[34,76,2],[36,79,2],[38,76,2],[40,74,4],[44,72,2],[46,69,2],[48,67,3],[51,69,2],[54,72,2],[56,76,6],[62,74,2]],
+      leadB: [[0,81,3],[3,79,2],[6,77,2],[8,74,4],[12,77,4],[16,80,3],[19,79,2],[22,76,2],[24,74,6],[30,71,2],
+              [32,72,2],[34,76,2],[36,81,2],[38,79,2],[40,76,4],[44,74,2],[46,72,2],[48,72,3],[51,76,2],[54,79,2],[56,84,6],[62,81,2]] },
+    /* Crystal Caves: D-minor Latin jazz-fusion — samba shaker, clave
+       rimshots, Rhodes comping and a vibraphone lead. */
+    1: { bpm: 112, genre: "latin", lead: "vibes", swing: 0.10,
+      prog: [[38,"m9"],[38,"m9"],[43,"m9"],[45,"7"],[38,"m9"],[38,"m9"],[46,"M9"],[45,"7"],
+             [38,"m9"],[41,"M9"],[43,"m9"],[36,"13"],[41,"M9"],[45,"7"],[38,"m9"],[45,"7"]],
+      leadA: [[0,74,6],[6,77,4],[10,76,2],[12,74,4],[16,73,6],[22,76,4],[26,81,6],
+              [32,81,4],[36,79,2],[38,77,2],[40,74,6],[46,72,2],[48,69,6],[54,72,4],[58,74,6]],
+      leadB: [[0,82,6],[6,81,4],[10,77,2],[12,74,4],[16,73,6],[22,76,4],[26,81,4],[30,79,2],
+              [32,77,4],[36,81,2],[38,84,2],[40,81,6],[46,79,2],[48,77,6],[54,76,4],[58,74,6]] },
+    /* Aurora Summit: F#-minor house — four-on-the-floor, offbeat bass,
+       rolling arpeggios and a big detuned-saw lead under the aurora. */
+    2: { bpm: 126, genre: "house", lead: "saw", swing: 0,
+      prog: [[42,"m"],[42,"m"],[38,"M"],[45,"M"],[40,"M"],[42,"m"],[38,"M"],[45,"M"],
+             [40,"M"],[42,"m"],[38,"M"],[45,"M"],[40,"M"],[42,"m"],[38,"M"],[40,"M"]],
+      leadA: [[0,78,6],[6,74,4],[10,76,2],[12,78,4],[16,81,6],[22,79,2],[24,76,8],
+              [32,76,4],[36,80,4],[40,83,6],[46,80,2],[48,78,8],[56,73,4],[60,74,4]],
+      leadB: [[0,86,6],[6,85,2],[8,81,4],[12,78,4],[16,81,6],[22,84,4],[26,81,6],
+              [32,83,4],[36,80,4],[40,76,6],[46,80,2],[48,81,6],[54,78,4],[58,73,6]] },
+  },
+  mf(midi) { return 440 * Math.pow(2, (midi - 69) / 12); },
+  /* One synthesised voice: oscillator + musical envelope (attack,
+     decay to a sustain level, release), optional filter sweep,
+     portamento glide, vibrato, stereo placement, bus routing and
+     echo/room sends via the shared buses. */
+  voice(type, freq, t, dur, vol, opts) {
+    const o = opts || {};
+    const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+    osc.type = type;
+    if (o.glideFrom && Math.abs(o.glideFrom - freq) > 1) {
+      osc.frequency.setValueAtTime(o.glideFrom, t);
+      osc.frequency.exponentialRampToValueAtTime(freq, t + Math.min(0.07, dur * 0.45));
+    } else osc.frequency.setValueAtTime(freq, t);
+    if (o.detune) osc.detune.value = o.detune;
+    if (o.slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, o.slideTo), t + (o.slideDur || dur));
+    if (o.vibrato && dur > 0.22) {
+      const lfo = this.ctx.createOscillator(), lg = this.ctx.createGain();
+      lfo.frequency.value = o.vibratoRate || 5.4;
+      lg.gain.setValueAtTime(0, t);
+      lg.gain.linearRampToValueAtTime(o.vibrato, t + Math.min(dur * 0.7, 0.38));
+      lfo.connect(lg); lg.connect(osc.detune);
+      lfo.start(t + 0.07); lfo.stop(t + dur + 0.05);
+    }
+    const attack = o.attack || 0.004;
+    const end = t + Math.max(dur, attack + 0.02);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + attack);
+    if (o.sustain) {
+      const decayEnd = Math.min(end - 0.03, t + attack + (o.decay || 0.12));
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * o.sustain), Math.max(t + attack + 0.01, decayEnd));
+      g.gain.setValueAtTime(Math.max(0.0002, vol * o.sustain), Math.max(t + attack + 0.01, end - 0.035));
+      g.gain.exponentialRampToValueAtTime(0.0001, end);
+    } else {
+      g.gain.exponentialRampToValueAtTime(0.0001, end);
+    }
+    let node = osc;
+    if (o.filter) {
+      const f = this.ctx.createBiquadFilter();
+      f.type = o.filter; f.Q.value = o.q || 0.8;
+      f.frequency.setValueAtTime(o.fFrom || 1200, t);
+      f.frequency.exponentialRampToValueAtTime(Math.max(60, o.fTo || o.fFrom || 1200),
+        t + Math.min(dur, o.fDur || dur));
+      osc.connect(f); node = f;
+    }
+    node.connect(g);
+    let out = g;
+    if (o.pan && this.ctx.createStereoPanner) {
+      const pan = this.ctx.createStereoPanner();
+      pan.pan.value = Math.max(-0.8, Math.min(0.8, o.pan));
+      g.connect(pan); out = pan;
+    }
+    out.connect(o.bus || this.musicBus);
+    if (o.echo) g.connect(this.echoBuses[o.echo > 0.45 ? 2 : o.echo > 0.2 ? 1 : 0]);
+    if (o.verb) g.connect(this.verbBuses[o.verb > 0.45 ? 2 : o.verb > 0.2 ? 1 : 0]);
+    osc.start(t); osc.stop(end + 0.05);
+  },
+  drumNoise(t, dur, vol, filterType, freq, q, attack) {
+    const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf;
+    src.playbackRate.value = 0.94 + Math.random() * 0.12;
+    const f = this.ctx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q || 0.7;
+    const g = this.ctx.createGain();
+    if (attack) {
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    } else g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f); f.connect(g); g.connect(this.musicBus);
+    g.connect(this.verbBuses[0]);
+    src.start(t, Math.random() * 0.4); src.stop(t + dur + 0.03);
+  },
+  /* Drums voiced like a kit, not a chip: punchy kick with beater
+     click, snare with body + snap, hats with a metallic shimmer
+     band, plus the Latin percussion family. */
+  kick(t, vol) {
+    this.voice("sine", 158, t, 0.26, vol || 0.5, { slideTo: 43, slideDur: 0.11, sustain: 0.25, decay: 0.09 });
+    this.drumNoise(t, 0.028, 0.09, "highpass", 3200);
+  },
+  snare(t, vol) {
+    const v = vol || 0.26;
+    this.drumNoise(t, 0.17, v, "bandpass", 1850, 0.55);
+    this.drumNoise(t, 0.06, v * 0.55, "highpass", 5200);
+    this.voice("triangle", 192, t, 0.10, v * 0.55, { slideTo: 148, slideDur: 0.06 });
+  },
+  clap(t, vol) {
+    const v = vol || 0.16;
+    for (let i = 0; i < 3; i++) this.drumNoise(t + i * 0.011, 0.16, v, "bandpass", 1250, 1.7);
+    this.drumNoise(t + 0.033, 0.22, v * 0.8, "bandpass", 1250, 1.4);
+  },
+  hat(t, open, vol) {
+    this.drumNoise(t, open ? 0.34 : 0.05, vol || 0.10, "highpass", 7800);
+    if (open || (vol || 0) > 0.09)  /* metallic shimmer layer on accents */
+      this.drumNoise(t, open ? 0.22 : 0.035, (vol || 0.10) * 0.5, "bandpass", 10200, 2.2);
+  },
+  tambourine(t, vol) {
+    this.drumNoise(t, 0.09, vol, "highpass", 6800, 0.7, 0.012);
+    this.drumNoise(t + 0.018, 0.07, vol * 0.7, "bandpass", 9100, 2.4);
+  },
+  shaker(t, vol) { this.drumNoise(t, 0.075, vol, "highpass", 6200, 0.7, 0.016); },
+  rim(t, vol) {
+    this.voice("triangle", 1720, t, 0.045, vol || 0.075, { filter: "bandpass", fFrom: 1750, q: 7 });
+    this.drumNoise(t, 0.02, 0.03, "highpass", 4200);
+  },
+  conga(t, high, vol) {
+    const f = high ? 235 : 178;
+    this.voice("sine", f * 1.25, t, 0.19, vol, { slideTo: f, slideDur: 0.07, sustain: 0.3, decay: 0.08 });
+    this.drumNoise(t, 0.03, vol * 0.35, "bandpass", 2600, 1.2);
+  },
+  bongo(t, high, vol) {
+    const f = high ? 392 : 294;
+    this.voice("sine", f * 1.18, t, 0.13, vol, { slideTo: f, slideDur: 0.05, sustain: 0.25, decay: 0.05 });
+  },
+  cowbell(t, vol) {
+    this.voice("triangle", 587, t, 0.16, vol, { filter: "bandpass", fFrom: 820, q: 2.5 });
+    this.voice("triangle", 845, t, 0.12, vol * 0.8, { filter: "bandpass", fFrom: 1100, q: 2.5 });
+  },
+  ride(t, vol) {
+    this.drumNoise(t, 0.28, vol, "highpass", 8600);
+    this.drumNoise(t, 0.16, vol * 0.8, "bandpass", 6900, 3.5);
+  },
+  crash(t) {
+    this.drumNoise(t, 1.15, 0.12, "highpass", 5200);
+    this.drumNoise(t, 0.7, 0.07, "bandpass", 7600, 1.8);
+  },
+  tom(t, freq) { this.voice("sine", freq * 1.3, t, 0.24, 0.22, { slideTo: freq * 0.66, slideDur: 0.12, sustain: 0.3, decay: 0.1 }); },
+  /* Warm, rounded bass: sine weight underneath, a filtered
+     triangle/saw for finger and string character on top. */
+  bassNote(midi, t, dur, style, accent) {
+    const f = this.mf(midi), vol = accent ? 0.34 : 0.27;
+    if (style === "slap") {
+      this.voice("sine", f, t, dur, vol + 0.10, { sustain: 0.55, decay: 0.07 });
+      this.voice("triangle", f, t, dur, vol * 0.85, { filter: "lowpass", fFrom: 2400, fTo: 380, q: 2.2, fDur: 0.09 });
+      this.voice("sawtooth", f * 2, t, Math.min(dur, 0.08), 0.055, { filter: "lowpass", fFrom: 2900, fTo: 800, fDur: 0.06 });
+      this.drumNoise(t, 0.022, 0.045, "highpass", 3800);
+    } else if (style === "round") { /* upright-ish Latin tumbao */
+      this.voice("sine", f, t, dur, vol + 0.12, { sustain: 0.6, decay: 0.1 });
+      this.voice("triangle", f * 2, t, dur * 0.75, 0.075, { filter: "lowpass", fFrom: 1400, fTo: 500 });
+    } else if (style === "disco") { /* octave bass, round and bouncy */
+      this.voice("sine", f, t, dur, vol + 0.09, { sustain: 0.5, decay: 0.06 });
+      this.voice("triangle", f, t, dur, vol * 0.8, { filter: "lowpass", fFrom: 1050, fTo: 320, q: 2.4, fDur: 0.08 });
+    } else { /* house sub bass */
+      this.voice("sine", f, t, dur, vol + 0.13, { sustain: 0.72, decay: 0.08 });
+      this.voice("sawtooth", f, t, dur, vol * 0.42, { filter: "lowpass", fFrom: 620, fTo: 240, q: 2.6, fDur: 0.1 });
+    }
+  },
+  chordVoicing(chord) {
+    const iv = this.CHORDS[chord[1]] || this.CHORDS.m7;
+    return iv.slice(1).map(i => chord[0] + 12 + i);
+  },
+  chordHit(chord, t, dur, style, vol) {
+    const notes = this.chordVoicing(chord);
+    const spread = i => notes.length > 1 ? (i / (notes.length - 1) - 0.5) * 0.85 : 0;
+    if (style === "brass") {
+      notes.forEach((n, i) => {
+        const f = this.mf(n);
+        this.voice("sawtooth", f, t, dur, vol, { detune: -5, glideFrom: f * 0.982, filter: "lowpass", fFrom: 820, fTo: 2350, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, verb: 0.5, pan: spread(i) * 0.6 });
+        this.voice("sawtooth", f, t, dur, vol * 0.75, { detune: 6, glideFrom: f * 0.982, filter: "lowpass", fFrom: 820, fTo: 2150, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, pan: spread(i) * 0.6 });
+      });
+    } else if (style === "rhodes") {
+      notes.forEach((n, i) => {
+        const f = this.mf(n);
+        this.voice("sine", f, t, dur, vol, { attack: 0.005, sustain: 0.42, decay: 0.22, verb: 0.55, pan: spread(i) });
+        this.voice("sine", f * 3.98, t, Math.min(dur, 0.22), vol * 0.30, { pan: spread(i) }); /* tine */
+        this.voice("triangle", f * 2, t, dur * 0.55, vol * 0.26, { pan: spread(i) });
+      });
+    } else if (style === "piano") { /* house piano stab / montuno comp */
+      notes.forEach((n, i) => {
+        const f = this.mf(n + 12);
+        this.voice("triangle", f, t, dur, vol, { filter: "lowpass", fFrom: 3400, fTo: 1100, sustain: 0.4, decay: 0.14, verb: 0.3, pan: spread(i), bus: this.duckBus });
+        this.voice("sine", f * 2, t, dur * 0.5, vol * 0.32, { pan: spread(i), bus: this.duckBus });
+        this.drumNoise(t, 0.015, vol * 0.18, "highpass", 5000);
+      });
+    } else if (style === "organ") { /* Hammond drawbars under the funk */
+      notes.forEach((n, i) => {
+        const f = this.mf(n);
+        this.voice("sine", f, t, dur, vol, { attack: 0.03, sustain: 0.9, decay: 0.05, verb: 0.4, pan: spread(i) * 0.7 });
+        this.voice("sine", f * 2, t, dur, vol * 0.5, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
+        this.voice("sine", f * 3, t, dur, vol * 0.22, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
+      });
+    } else if (style === "strings") { /* disco string section */
+      notes.forEach((n, i) => {
+        const f = this.mf(n + 12);
+        const atk = Math.min(0.16, dur * 0.35);
+        this.voice("sawtooth", f, t, dur, vol, { detune: -8, vibrato: 14, vibratoRate: 5.8, filter: "lowpass", fFrom: 2600, fTo: 1650, attack: atk, sustain: 0.85, decay: 0.12, verb: 0.6, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol * 0.85, { detune: 8, vibrato: 14, vibratoRate: 6.1, filter: "lowpass", fFrom: 2600, fTo: 1650, attack: atk, sustain: 0.85, decay: 0.12, pan: spread(i), bus: this.duckBus });
+      });
+    } else if (style === "pad") { /* warm house pad, pumps with the kick */
+      notes.forEach((n, i) => {
+        const f = this.mf(n);
+        this.voice("sawtooth", f, t, dur, vol, { detune: -9, filter: "lowpass", fFrom: 1450, fTo: 850, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, verb: 0.65, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol, { detune: 9, filter: "lowpass", fFrom: 1450, fTo: 850, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
+        this.voice("sine", f * 2, t, dur, vol * 0.35, { attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
+      });
+    } else { /* chick: muted rhythm-guitar chop, pick noise and all.
+       Three strings, one voice each — it plays 16ths, so it stays lean. */
+      notes.slice(0, 3).forEach((n, i) => {
+        const f = this.mf(n + 12);
+        this.voice("sawtooth", f, t + i * 0.004, 0.075, vol * 1.25,
+          { detune: (i - 1) * 5, filter: "bandpass", fFrom: 1750, fTo: 850, q: 1.15, fDur: 0.06 });
+      });
+      this.drumNoise(t, 0.018, vol * 0.5, "highpass", 4600);
+    }
+  },
+  /* Lead voices with phrasing: notes glide into each other when
+     they follow closely (portamento) and long notes bloom with
+     vibrato, like a played instrument rather than a triggered chip. */
+  leadNote(midi, t, dur, style, vol) {
+    const f = this.mf(midi);
+    const prev = this._lastLead;
+    const glide = prev && t - prev.end < 0.16 && Math.abs(prev.freq - f) > 2 ? prev.freq : null;
+    this._lastLead = { freq: f, end: t + dur };
+    if (style === "guitar") { /* wah guitar through the driven lead bus */
+      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 22, filter: "bandpass", fFrom: 560, fTo: 2050, q: 3.2, fDur: Math.min(dur, 0.32), sustain: 0.62, decay: 0.16, echo: 0.55, verb: 0.35, bus: this.leadBus });
+      this.voice("triangle", f, t, dur, vol * 0.55, { glideFrom: glide, vibrato: 22, filter: "lowpass", fFrom: 2400, fTo: 1100, sustain: 0.62, decay: 0.16, bus: this.leadBus });
+    } else if (style === "vibes") {
+      this.voice("sine", f, t, Math.max(dur, 0.55), vol, { vibrato: 7, vibratoRate: 4.6, sustain: 0.35, decay: 0.3, echo: 0.5, verb: 0.75 });
+      this.voice("sine", f * 4, t, 0.16, vol * 0.20);
+      this.voice("triangle", f * 2, t, Math.max(dur, 0.42), vol * 0.28, { sustain: 0.35, decay: 0.25 });
+    } else { /* big detuned synth lead for the summit */
+      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 16, detune: -8, filter: "lowpass", fFrom: 2950, fTo: 1450, sustain: 0.78, decay: 0.14, echo: 0.65, verb: 0.45, bus: this.leadBus });
+      this.voice("sawtooth", f, t, dur, vol, { glideFrom: glide, vibrato: 16, detune: 8, filter: "lowpass", fFrom: 2950, fTo: 1450, sustain: 0.78, decay: 0.14, bus: this.leadBus });
+      this.voice("triangle", f / 2, t, dur, vol * 0.5, { glideFrom: glide ? glide / 2 : null, filter: "lowpass", fFrom: 820, fTo: 460, sustain: 0.78, decay: 0.14, bus: this.leadBus });
+    }
+  },
+  /* A soft synth pluck for house arpeggios — filter envelope, not
+     a square-wave arpeggio. */
+  pluckNote(midi, t, vol) {
+    this.voice("sawtooth", this.mf(midi), t, 0.24, (vol || 0.07) * 1.2,
+      { filter: "lowpass", fFrom: 3100, fTo: 520, q: 2.2, fDur: 0.16, sustain: 0.3, decay: 0.1, echo: 0.6, verb: 0.3, bus: this.duckBus });
+  },
+  /* Piano montuno figure: syncopated chord tones, the engine of
+     the Latin track. Pattern rotates through the voicing. */
+  montunoNote(chord, t, idx, vol) {
+    const notes = this.chordVoicing(chord);
+    const n = notes[idx % notes.length] + 12;
+    const f = this.mf(n);
+    this.voice("triangle", f, t, 0.34, vol, { filter: "lowpass", fFrom: 3200, fTo: 1000, sustain: 0.38, decay: 0.16, verb: 0.35, pan: (idx % 3 - 1) * 0.3 });
+    this.voice("sine", f * 2, t, 0.16, vol * 0.3, { pan: (idx % 3 - 1) * 0.3 });
+    if (idx % 4 === 2) { /* octave doubling on the turn of the figure */
+      const f2 = this.mf(notes[(idx + 2) % notes.length] + 12);
+      this.voice("triangle", f2, t, 0.3, vol * 0.7, { filter: "lowpass", fFrom: 3200, fTo: 1000, sustain: 0.38, decay: 0.16, verb: 0.3 });
+    }
+  },
+  /* Sidechain pump: dip the duck bus under a kick and let it
+     breathe back over the rest of the beat. */
+  duck(t, depth, recover) {
+    if (!this.duckBus) return;
+    const g = this.duckBus.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(depth, t);
+    g.setTargetAtTime(1, t + 0.015, recover);
+  },
+  setTrack(key) {
+    this.trackKey = key; this.step = 0; this.nextTime = 0;
+    const track = this.TRACKS[key];
+    if (track && this.delayNode) this.delayNode.delayTime.value = (60 / track.bpm) * 0.75;
+  },
+  /* Schedule one 16th-note step of the current track. Odd 16ths
+     are laid back by the track's swing, and hat/ghost velocities
+     are humanised deterministically, so the groove feels played. */
+  scheduleStep(step, t0) {
+    const track = this.TRACKS[this.trackKey];
+    if (!track) return;
+    const spb = 60 / track.bpm / 4;              /* seconds per 16th */
+    const bar = Math.floor(step / 16), s = step % 16;
+    const t = t0 + (s % 2 === 1 ? (track.swing || 0) * spb : 0);
+    const chord = track.prog[bar], root = chord[0];
+    const genre = track.genre;
+    const intro = bar < 2, chorus = bar >= 6 && bar < 10, turn = bar >= 14;
+    const full = !intro || bar === 1;
+    const has = list => list.includes(s);
+    const human = 0.9 + ((step * 37) % 10) * 0.022;   /* 0.90–1.10 velocity wobble */
+
+    /* ---- drums ---- */
+    if (genre === "funk") {
+      if (has([0, 7, 10]) || (bar % 2 === 1 && s === 14)) this.kick(t, 0.5);
+      if (full && has([4, 12])) this.snare(t, 0.27);
+      if (full && (s === 15 || (bar % 2 === 0 && s === 3))) this.snare(t, 0.075 * human); /* ghosts */
+      if (s % 2 === 0) this.hat(t, s === 14 && bar % 2 === 1, (s % 4 === 2 ? 0.125 : 0.075) * human);
+      else this.hat(t, false, 0.034 * human);
+      if (chorus && s % 4 === 2) this.tambourine(t, 0.05);
+    } else if (genre === "disco") {
+      if (s % 4 === 0) { this.kick(t, 0.52); this.duck(t, 0.72, 0.085); }
+      if (full && has([4, 12])) { this.snare(t, 0.23); this.clap(t, 0.13); }
+      if (has([2, 6, 10, 14])) this.hat(t, true, 0.115 * human);       /* open offbeat */
+      else if (s % 2 === 0) this.hat(t, false, 0.065 * human);
+      else this.hat(t, false, 0.028 * human);
+      if (full && s % 2 === 0) this.tambourine(t, s % 4 === 2 ? 0.062 : 0.04);
+    } else if (genre === "latin") {
+      if (has([0, 10])) this.kick(t, 0.38);
+      if (s === 8) this.tom(t, 98);
+      if (full && has([0, 3, 6, 10, 12])) this.rim(t, 0.08);           /* 3-2 clave */
+      if (full && has([4, 12])) this.snare(t, 0.11);
+      /* Conga tumbao and bongo martillo */
+      if (has([4, 8, 12])) this.conga(t, false, 0.16);
+      if (has([7, 14])) this.conga(t, true, 0.15);
+      if (has([15])) this.conga(t, true, 0.09 * human);
+      if (full && s % 2 === 0) this.bongo(t, s % 4 === 2, 0.07 * human);
+      if (chorus && has([0, 4, 8, 12])) this.cowbell(t, 0.055);
+      this.shaker(t, (s % 4 === 0 ? 0.095 : s % 2 === 0 ? 0.065 : 0.042) * human);
+      if (has([0, 3, 6, 8, 11, 14])) this.ride(t, 0.038);              /* ride pattern */
+    } else { /* house */
+      if (s % 4 === 0) { this.kick(t, 0.55); this.duck(t, 0.48, 0.075); }
+      if (full && has([4, 12])) { this.clap(t, 0.15); this.snare(t, 0.13); }
+      if (has([2, 6, 10, 14])) this.hat(t, true, 0.105 * human);
+      else if (s % 2 === 0) this.hat(t, false, 0.055 * human);
+      else this.hat(t, false, 0.024 * human);
+      if (chorus && s % 2 === 0) this.ride(t, s % 4 === 2 ? 0.05 : 0.032);
+    }
+    if (bar === 6 && s === 0) this.crash(t);
+    if (bar === 2 && s === 0 && genre !== "latin") this.crash(t);
+    if (turn && bar === 15 && s >= 12) this.snare(t, 0.11 + (s - 12) * 0.07);  /* fill */
+    if ((bar === 7 || bar === 11) && s >= 14) this.tom(t, s === 14 ? 165 : 131);
+
+    /* ---- bass ---- */
+    if (genre === "funk") {
+      const pat = bar % 2 === 0
+        ? [[0,0],[3,0],[6,12],[7,0],[10,7],[12,0],[14,10]]
+        : [[0,0],[6,12],[8,0],[11,10],[12,12],[14,7]];
+      const hit = pat.find(p => p[0] === s);
+      if (hit) this.bassNote(root + hit[1], t, spb * 1.8, "slap", s === 0);
+      else if (full && (s === 5 || s === 13)) this.bassNote(root, t, spb * 0.7, "slap", false); /* muted ghost */
+    } else if (genre === "disco") {
+      if (s % 2 === 0) this.bassNote(root + (s % 4 === 2 ? 12 : 0), t, spb * 1.7, "disco", s === 0);
+      if (s === 15) this.bassNote(root + 10, t, spb, "disco", false);
+      if (chorus && s === 11) this.bassNote(root + 7, t, spb * 0.9, "disco", false);
+    } else if (genre === "latin") {
+      const pat = [[0,0,5],[7,0,2],[10,7,3],[14,12,2]];
+      const hit = pat.find(p => p[0] === s);
+      if (hit) this.bassNote(root + hit[1], t, spb * hit[2], "round", s === 0);
+    } else { /* house: sub on the beat, rolling offbeats */
+      if (s === 0) this.bassNote(root, t, spb * 3.4, "house", true);
+      if (has([2, 6, 10, 14])) this.bassNote(root + (chorus && s === 14 ? 12 : 0), t, spb * 1.8, "house", false);
+      if (chorus && s % 2 === 1) this.bassNote(root, t, spb * 0.9, "house", false);
+    }
+
+    /* ---- harmony / rhythm section ---- */
+    if (genre === "funk") {
+      /* 16th-note rhythm guitar with accents and ghosts */
+      const chickVel = [0, .5, .8, .35, 0, .75, .4, .6, 0, .5, .85, .35, 0, .7, .45, .55][s];
+      if (full && chickVel > 0) this.chordHit(chord, t, 0.07, "chick", 0.034 * chickVel * human);
+      if (s === 0 && !chorus) this.chordHit(chord, t, spb * 15, "organ", 0.042);
+      if (s === 6 || s === 14 || (chorus && s === 11) || (turn && s === 0))
+        this.chordHit(chord, t, spb * 2.2, "brass", 0.052);
+    } else if (genre === "disco") {
+      /* Strings carry the harmony: sustained lines in the verse,
+         rhythmic string figures in the chorus. */
+      if (!chorus && s === 0) this.chordHit(chord, t, spb * 15.5, "strings", 0.027);
+      if (chorus && has([0, 3, 6, 10, 12, 14]))
+        this.chordHit(chord, t, spb * (s === 0 ? 3.4 : 1.9), "strings", 0.033);
+      /* Rhythm guitar chops between the string lines */
+      if (full && has([2, 5, 8, 11, 14])) this.chordHit(chord, t, 0.07, "chick", 0.026 * human);
+      if (!chorus && has([7, 10])) this.chordHit(chord, t, spb * 3.5, "rhodes", 0.05);
+      if (chorus && has([6, 14])) this.chordHit(chord, t, spb * 2, "brass", 0.042);
+      if (turn && s === 0) this.chordHit(chord, t, spb * 3, "brass", 0.05);
+    } else if (genre === "latin") {
+      /* Piano montuno all the way through; Rhodes pads the intro */
+      const montuno = intro ? [0, 6, 10] : [0, 3, 6, 10, 12, 14];
+      const mi = montuno.indexOf(s);
+      if (mi >= 0) this.montunoNote(chord, t, mi + bar * 2, chorus ? 0.088 : 0.076);
+      if (intro && s === 0) this.chordHit(chord, t, spb * 15, "rhodes", 0.05);
+      if (chorus && has([14])) this.chordHit(chord, t, spb * 2.5, "brass", 0.04);
+    } else { /* house */
+      if (s === 0) this.chordHit(chord, t, spb * 15.5, "pad", chorus ? 0.034 : 0.028);
+      if (chorus && has([2, 6, 10, 14])) this.chordHit(chord, t, spb * 1.7, "piano", 0.046);
+      if (!intro && !chorus && has([6, 14])) this.chordHit(chord, t, spb * 1.7, "piano", 0.034);
+      /* Soft pluck arpeggio tucked under the pad, ducking with it */
+      if (!intro) {
+        const iv = this.CHORDS[chord[1]];
+        const seq = [0, 1, 2, 3, 2, 1, 2, 3, 0, 1, 2, 3, 4, 3, 2, 1];
+        const idx = seq[s] % iv.length;
+        this.pluckNote(root + 24 + iv[idx] + (s >= 12 ? 12 : 0), t, chorus ? 0.052 : 0.062);
+      }
+    }
+
+    /* ---- lead melody (call) + harmony / brass answers (response) ---- */
+    let phrase = null, phraseStep = 0;
+    if (bar >= 2 && bar < 6) { phrase = track.leadA; phraseStep = (bar - 2) * 16 + s; }
+    else if (chorus) { phrase = track.leadB; phraseStep = (bar - 6) * 16 + s; }
+    else if (bar >= 10 && bar < 14) { phrase = track.leadA; phraseStep = (bar - 10) * 16 + s; }
+    if (phrase) {
+      const note = phrase.find(n => n[0] === phraseStep);
+      if (note) {
+        const dur = spb * note[2] * 0.98;
+        this.leadNote(note[1], t, dur, track.lead, 0.155);
+        if (chorus && genre !== "latin") {
+          const keep = this._lastLead;
+          this._lastLead = null;
+          this.leadNote(note[1] - 5, t, dur, track.lead, 0.06);  /* harmony a fourth below */
+          this._lastLead = keep;
+        }
+      }
+      /* Brass / Rhodes answers in the gaps at phrase ends */
+      if ((chorus || bar >= 10) && (phraseStep === 30 || phraseStep === 62) && genre !== "latin" && genre !== "house")
+        this.chordHit(chord, t, spb * 2, "brass", 0.056);
+      if (genre === "latin" && chorus && phraseStep === 46)
+        this.chordHit(chord, t, spb * 3, "rhodes", 0.085);
+    }
+    /* Lead pickup into the verse at the end of the intro */
+    if (bar === 1 && s === 12) this.leadNote(track.leadA[0][1] - 12, t, spb * 3, track.lead, 0.10);
+  },
+  /* mode: "title", a zone index, or null for silence (pause / jingles).
+     The render loop only reports the mode; a 25ms timer does the
+     actual scheduling ahead of the audio clock, so music timing
+     never depends on frame rate. Music only ever starts after the
+     first tap creates the context. */
+  updateMusic(dt, mode) {
+    this.musicMode = (mode === undefined ? null : mode);
+  },
+  scheduleAhead() {
+    if (!this.ctx) return;
+    const mode = this.musicMode;
+    if (mode === null || mode === undefined || this.muted) { this.nextTime = 0; return; }
+    if (this.trackKey !== mode) this.setTrack(mode);
+    const track = this.TRACKS[mode];
+    if (!track) return;
+    if (!this.nextTime || this.nextTime < this.ctx.currentTime - 0.1)
+      this.nextTime = this.ctx.currentTime + 0.06;
+    const spb = 60 / track.bpm / 4;
+    while (this.nextTime < this.ctx.currentTime + 0.18) {
+      this.scheduleStep(this.step, this.nextTime);
+      this.step = (this.step + 1) % 256;       /* 16 bars x 16 steps */
+      this.nextTime += spb;
+    }
   },
 };
 
@@ -648,11 +1176,12 @@ const Input = {
    the player explores and discovers the routes themselves. Only a few
    pits are genuine death pits, unmarked like everything else.
 
-   A zone is 56,000px long: 14 sections, each a different template
-   (no repeats in a zone), so nothing feels recycled. At Pebble's top
-   running speed (11.4px per update = ~685px/sec) a normal run that
-   explores a route takes about 1 minute 30; the timer and progress
-   bar in the HUD let you check that as you play.
+   A zone is 49,200px long: 12 sections, each a different template
+   (no repeats in a zone), so nothing feels recycled, plus a short
+   converging run to the beacon. At Pebble's top running speed
+   (11.4px per update = ~685px/sec) a normal run that explores a
+   route takes about 1 minute 20; the timer and progress bar in the
+   HUD let you check that as you play.
 
    Terrain is a smooth path sampled from control points. Pebble runs
    along the path itself (arc-length position + segment angle), which
@@ -673,13 +1202,13 @@ const Input = {
    Entity positions are absolute; heights come from the route surface
    at build time, so the generator only has to think in (route, x). */
 const TIER_Y = [175, 525, 875];                 // high, mid, low route heights
-const SECTION_W = 4000, SECTIONS = 14;          // 14 sections x 4,000px = 56,000px (~1:30 a run)
+const SECTION_W = 4000, SECTIONS = 12;          // 12 sections x 4,000px + beacon run = 49,200px (~1:20 a run)
 
 const ZONE_DEFS = [
   {
     name: "Ice Shelf",
     desc: "Ice bridges, cracking ice, frozen lakes and loops.",
-    length: 56000, goalX: 54200, seed: 1103, gimmick: "crack",
+    length: 49200, goalX: 47400, seed: 1103, gimmick: "crack",
     palette: { skyTop: "#0b4fd6", skyMid: "#00a8e8", skyBot: "#ffb347", far: "#7fe7ff", mid: "#ff9e64",
                ground: "#f4fbff", groundDeep: "#1976c9", edge: "#ffffff", accent: "#ff7a45", aurora: 0.55, cave: false, night: false,
                skyBands: ["#0b3fa8", "#0b4fd6", "#0078d8", "#00a8e8", "#35c4e8", "#7fe0d8", "#ffd98a", "#ffb347"] },
@@ -687,7 +1216,7 @@ const ZONE_DEFS = [
   {
     name: "Crystal Caves",
     desc: "Glowing crystals, old mine workings and an underground river.",
-    length: 56000, goalX: 54200, seed: 2707, gimmick: "current",
+    length: 49200, goalX: 47400, seed: 2707, gimmick: "current",
     palette: { skyTop: "#1b0640", skyMid: "#3b1470", skyBot: "#008f8a", far: "#2a1a6e", mid: "#0e7c86",
                ground: "#7dd7f0", groundDeep: "#263b8f", edge: "#aef1ff", accent: "#ff5fd2", aurora: 0, cave: true, night: true,
                skyBands: ["#12042e", "#1b0640", "#2a0a5e", "#3b1470", "#1d3a8f", "#0e5e8a", "#008f8a", "#00bfa6"] },
@@ -695,7 +1224,7 @@ const ZONE_DEFS = [
   {
     name: "Aurora Summit",
     desc: "Cliff paths, deep snow and shifting winds under the aurora.",
-    length: 56000, goalX: 54200, seed: 4099, gimmick: "wind",
+    length: 49200, goalX: 47400, seed: 4099, gimmick: "wind",
     palette: { skyTop: "#050633", skyMid: "#3b1d8f", skyBot: "#ff5e8a", far: "#4a3aff", mid: "#00bfa6",
                ground: "#ffffff", groundDeep: "#3a6fd8", edge: "#ffffff", accent: "#52ffa8", aurora: 1.3, cave: false, night: true,
                skyBands: ["#03031f", "#050633", "#14105e", "#2a1a8f", "#3b1d8f", "#6b2a9e", "#c23a7a", "#ff5e8a"] },
@@ -729,7 +1258,7 @@ function tierHeightAt(points, x) {
 
 /* Turn a list of points into a path with arc lengths + segment angles.
    Also builds an x-bin index (one entry per 14px) so "what is the
-   surface at this x?" is O(1) even in a 56,000px level. Where several
+   surface at this x?" is O(1) even in a 49,200px level. Where several
    shallow segments share an x (the top and bottom of a loop), the bin
    keeps the lowest one — the running surface you land on. */
 function makePath(points, tier, kind) {
@@ -786,7 +1315,7 @@ function buildZone(def) {
   const jit = (amt) => Math.round((rng() * 2 - 1) * amt);
 
   /* Loops sit on a different route each time, so every route gets one. */
-  const loopPlan = [[2, 1], [4, 0], [6, 2], [8, 1], [10, 0], [11, 2]]
+  const loopPlan = [[2, 1], [4, 0], [6, 2], [8, 1], [10, 0]]
     .map(([s, t]) => ({ section: s, tier: (t + zoneIdx) % 3, cx: s * SECTION_W + 2100 }));
 
   /* --- Downhill plan: one long descent per route per section, so the
@@ -1173,7 +1702,7 @@ function buildZone(def) {
   deathPit(5 * SECTION_W + 2100);
   deathPit(10 * SECTION_W + 2100);
   /* Secret alcoves above the high route: bounce up for a crystal cache. */
-  [4, 7, 9, 11].forEach((s, i) => {
+  [3, 5, 7, 9].forEach((s, i) => {
     const x = s * SECTION_W + 3250;
     const platY = tierY(0, x) - 272;
     addPlatform(x - 130, platY, 280, "ice");
@@ -2223,29 +2752,29 @@ function spawnParticles(x, y, n, kind) {
     const a = Math.random() * Math.PI * 2, sp = Math.random() * 1.7;
     particles.push({
       x: x + (Math.random() - 0.5) * 10, y: y + (Math.random() - 0.5) * 6,
-      kind, life: 0, maxLife: puff ? 30 + Math.random() * 26 : 26 + Math.random() * 30,
-      vx: puff ? -Player.facing * (0.3 + Math.random() * 1.5) + (Math.random() - 0.5) * 0.8
-               : Math.cos(a) * sp,
-      vy: kind === "sparkle" ? -0.6 - Math.random() * 1.4
-          : puff ? -(0.5 + Math.random() * 1.8)
-          : Math.sin(a) * sp - 1.2,
+      kind, life: 0, maxLife: puff ? 15 + Math.random() * 13 : 13 + Math.random() * 15,
+      vx: puff ? -Player.facing * (0.6 + Math.random() * 3) + (Math.random() - 0.5) * 1.6
+               : Math.cos(a) * sp * 2,
+      vy: kind === "sparkle" ? -1.2 - Math.random() * 2.8
+          : puff ? -(1 + Math.random() * 3.6)
+          : Math.sin(a) * sp * 2 - 2.4,
       size: kind === "icechunk" ? 6 + Math.random() * 6
             : puff ? 6 + Math.random() * 7
             : 3 + Math.random() * 3,
       rot: Math.random() * 6,
     });
   }
-  if (particles.length > 420) particles.splice(0, particles.length - 420);
+  if (particles.length > 300) particles.splice(0, particles.length - 300);
 }
 function updateParticles() {
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.life++;
     if (p.kind === "snow" || p.kind === "spray" || p.kind === "poof") {
-      p.vy += 0.045;          /* puffs float, then settle gently */
-      p.vx *= 0.92;           /* and quickly lose their sideways push */
-    } else if (p.kind !== "sparkle") p.vy += 0.16;
-    p.x += p.vx; p.y += p.vy; p.rot += 0.1;
+      p.vy += 0.09;           /* puffs float, then settle gently */
+      p.vx *= 0.846;          /* and quickly lose their sideways push */
+    } else if (p.kind !== "sparkle") p.vy += 0.32;
+    p.x += p.vx; p.y += p.vy; p.rot += 0.2;
     if (p.life > p.maxLife) particles.splice(i, 1);
   }
 }
@@ -2285,8 +2814,11 @@ function pixelEllipse(ctx, cx, cy, rx, ry, colour) {
 }
 
 /* A glow the 16-bit way: concentric stepped squares with chequer
-   dither holes, in flat alpha steps instead of a radial gradient. */
-function pixelGlow(ctx, cx, cy, radius, rgb, strength) {
+   dither holes, in flat alpha steps instead of a radial gradient.
+   Each glow is rendered once into a sprite and blitted after that:
+   the sun, moon, crystals and beacons used to cost thousands of
+   tiny rectangles every single frame. */
+function drawGlowRaw(ctx, cx, cy, radius, rgb, strength) {
   const step = 12;
   for (let ring = Math.ceil(radius / step); ring >= 1; ring--) {
     const r = ring * step;
@@ -2302,6 +2834,23 @@ function pixelGlow(ctx, cx, cy, radius, rgb, strength) {
     }
   }
 }
+const glowCache = new Map();
+function pixelGlow(ctx, cx, cy, radius, rgb, strength) {
+  const r = Math.max(12, Math.round(radius / 6) * 6);
+  const key = r + "|" + rgb + "|" + strength;
+  let sprite = glowCache.get(key);
+  if (!sprite) {
+    sprite = document.createElement("canvas");
+    sprite.width = Math.ceil((r * 2) / PX);
+    sprite.height = Math.ceil((r * 2) / PX);
+    const g = sprite.getContext("2d");
+    g.setTransform(1 / PX, 0, 0, 1 / PX, r / PX, r / PX);
+    drawGlowRaw(g, 0, 0, r, rgb, strength);
+    glowCache.set(key, sprite);
+    if (glowCache.size > 48) glowCache.delete(glowCache.keys().next().value);
+  }
+  ctx.drawImage(sprite, cx - radius, cy - radius, radius * 2, radius * 2);
+}
 /* A triangle built from stepped horizontal bars (icicles, flags). */
 function pixelTriangle(ctx, x, y, w, h, colour, pointDown) {
   ctx.fillStyle = colour;
@@ -2313,70 +2862,320 @@ function pixelTriangle(ctx, x, y, w, h, colour, pointDown) {
   }
 }
 
-function drawBackground(ctx, view, zone, time) {
-  const pal = zone.def.palette;
+/* ---- Cached parallax strips ----
+   The rich layered backgrounds are pre-rendered into 720px-wide
+   offscreen strips (at the canvas's third-resolution) and blitted
+   with parallax offsets. A strip is drawn once when it first
+   scrolls into range — the next one is warmed up ahead of time —
+   so a frame at top speed is a handful of blits instead of ten
+   thousand tiny rectangles. Layer coordinates: layerX = screenX +
+   Camera.x * f, and y = 0 sits at anchorY on screen. */
+const STRIP_W = 720;
+const stripCache = new Map();
+let warmBudget = 2;   /* cache pre-renders allowed per frame */
+function stripChunk(key, height, renderFn) {
+  let c = stripCache.get(key);
+  if (c) { stripCache.delete(key); stripCache.set(key, c); return c; }
+  c = document.createElement("canvas");
+  c.width = STRIP_W / PX;
+  c.height = Math.max(1, Math.ceil(height / PX));
+  const g = c.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.setTransform(1 / PX, 0, 0, 1 / PX, 0, 0);
+  renderFn(g);
+  stripCache.set(key, c);
+  if (stripCache.size > 34) stripCache.delete(stripCache.keys().next().value);
+  return c;
+}
+function drawStrip(ctx, view, id, f, anchorY, topPad, height, renderFn) {
+  const off = Camera.x * f;
+  const first = Math.floor(off / STRIP_W);
+  const last = Math.floor((off + view.w) / STRIP_W);
+  const dy = Math.round((anchorY - topPad) / PX) * PX;
+  for (let i = first; i <= last; i++) {
+    const chunkX = i * STRIP_W;
+    const c = stripChunk(id + "|" + i + "|" + Math.round(view.h), height,
+      g => { g.translate(-chunkX, topPad); renderFn(g, chunkX); });
+    ctx.drawImage(c, Math.round((chunkX - off) / PX) * PX, dy, STRIP_W, c.height * PX);
+  }
+  /* Warm the next strip in each direction before it is needed, so
+     its one-off render never lands on the frame it scrolls in. */
+  if (warmBudget > 0 && off + view.w > (last + 1) * STRIP_W - STRIP_W * 0.55 &&
+      !stripCache.has(id + "|" + (last + 1) + "|" + Math.round(view.h))) {
+    warmBudget--;
+    const chunkX = (last + 1) * STRIP_W;
+    stripChunk(id + "|" + (last + 1) + "|" + Math.round(view.h), height,
+      g => { g.translate(-chunkX, topPad); renderFn(g, chunkX); });
+  }
+  if (warmBudget > 0 && first > 0 && off < first * STRIP_W + STRIP_W * 0.55 &&
+      !stripCache.has(id + "|" + (first - 1) + "|" + Math.round(view.h))) {
+    warmBudget--;
+    const chunkX = (first - 1) * STRIP_W;
+    stripChunk(id + "|" + (first - 1) + "|" + Math.round(view.h), height,
+      g => { g.translate(-chunkX, topPad); renderFn(g, chunkX); });
+  }
+}
 
-  /* Sky: flat colour bands with a chequer-dither seam where each
-     band meets the next — the classic 16-bit gradient. */
-  const bands = pal.skyBands;
-  const bandH = Math.ceil(view.h / bands.length / 6) * 6;
-  for (let i = 0; i < bands.length; i++) {
-    const y = i * bandH;
-    if (y > view.h) break;
-    ctx.fillStyle = bands[i];
-    ctx.fillRect(0, y, view.w, Math.min(bandH, view.h - y));
-    if (i + 1 < bands.length) {
-      ctx.fillStyle = bands[i + 1];
-      for (let x = 0; x < view.w; x += 12) {
-        ctx.fillRect(x, y + bandH - 12, 6, 6);
-        ctx.fillRect(x + 6, y + bandH - 6, 6, 6);
+/* ---- Layered parallax scenery helpers (all stepped pixel shapes) ---- */
+/* Height of a mountain ridge at a world x: layered sines, quantised. */
+function ridgeY(wx, baseY, amp, seed) {
+  const h = 0.52 + Math.sin(wx * 0.0032 + seed) * 0.26
+          + Math.sin(wx * 0.0087 + seed * 2.3) * 0.15
+          + Math.sin(wx * 0.021 + seed * 5.1) * 0.07;
+  return Math.round((baseY - h * amp) / 12) * 12;
+}
+/* One parallax mountain/cliff layer in layer space: stepped
+   columns, snow cap on the high crests, dithered facet shading
+   (one dashed stroke per column) and strata lines down the face. */
+function ridgeLayer(ctx, x0, width, baseY, amp, col, capCol, seed, strataCol, fillBottom) {
+  for (let x = Math.floor(x0 / 18) * 18; x < x0 + width; x += 18) {
+    const y = ridgeY(x, baseY, amp, seed);
+    ctx.fillStyle = col;
+    ctx.fillRect(x, y, 18, fillBottom - y);
+    if (capCol) {
+      ctx.fillStyle = capCol;
+      ctx.fillRect(x, y, 18, baseY - y > amp * 0.62 ? 12 : 6);
+      if (baseY - y > amp * 0.62) ctx.fillRect(x + 3, y + 12, 6, 6); /* snow drip */
+    }
+    ctx.strokeStyle = "rgba(4,20,44,0.20)";
+    ctx.lineWidth = 6;
+    ctx.setLineDash([6, 24]);
+    ctx.beginPath();
+    ctx.moveTo(x + 15, y + 24);
+    ctx.lineTo(x + 15, fillBottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (strataCol) {
+      ctx.fillStyle = strataCol;
+      const sy = y + 42 + Math.floor(hash(Math.floor(x / 180) + seed) * 3) * 30;
+      if (sy < fillBottom) ctx.fillRect(x, sy, 18, 5);
+    }
+  }
+}
+function ridgeStrip(ctx, view, id, f, base, amp, col, capCol, seed, strataCol) {
+  const ampEff = amp * Math.max(1, Math.min(2, view.h / 540));
+  const anchorY = view.h * base - (Camera.y - 180) * f * 0.45;
+  const topPad = ampEff + 24;
+  const below = Math.max(70, view.h - (view.h * base - 850 * f * 0.45) + 24);
+  const height = topPad + below;
+  drawStrip(ctx, view, id, f, anchorY, topPad, height,
+    (g, chunkX) => ridgeLayer(g, chunkX, STRIP_W, 0, ampEff, col, capCol, seed, strataCol, below));
+}
+/* A row of pine silhouettes riding a parallax ridge line. */
+function pineRow(ctx, x0, width, baseY, col, snowCol, seed, scale) {
+  const step = 58;
+  const first = Math.floor(x0 / step) - 1;
+  for (let i = first; i < first + Math.ceil(width / step) + 3; i++) {
+    const h1 = hash(i * 1.71 + seed);
+    if (h1 < 0.22) continue;
+    const x = Math.round((i * step + h1 * 30) / 3) * 3;
+    const gy = baseY + Math.round(hash(i * 3.3 + seed) * 16 / 6) * 6;
+    const h = (46 + h1 * 44) * scale, w = h * 0.52;
+    block(ctx, x - 3, gy - 10 * scale, 6, 12 * scale, col);
+    for (let tier = 0; tier < 3; tier++) {
+      const tw = w * (1 - tier * 0.24), ty = gy - h + tier * h * 0.26;
+      pixelTriangle(ctx, x, ty, tw, h * 0.42, col, false);
+    }
+    if (snowCol) {
+      block(ctx, x - 4, gy - h, 8, 5, snowCol);
+      block(ctx, x - w * 0.3, gy - h * 0.55, 9, 4, snowCol);
+      block(ctx, x + w * 0.14, gy - h * 0.34, 8, 4, snowCol);
+    }
+  }
+}
+function pineStrip(ctx, view, id, f, base, col, snowCol, seed, scale) {
+  const scaleEff = scale * Math.max(1, Math.min(1.7, view.h / 640));
+  const anchorY = view.h * base - (Camera.y - 180) * f * 0.45;
+  const topPad = 96 * scaleEff + 18;
+  drawStrip(ctx, view, id, f, anchorY, topPad, topPad + 34 * scaleEff,
+    (g, chunkX) => pineRow(g, chunkX, STRIP_W, 0, col, snowCol, seed, scaleEff));
+}
+/* A bobbing iceberg: stepped trapezoid, lit left facet, shaded
+   right, snow cap and a foam line. Cached as a sprite per size. */
+const icebergCache = new Map();
+function iceberg(ctx, x, baseY, w, h, bob) {
+  const bw = Math.round(w / 24) * 24, bh = Math.round(h / 12) * 12;
+  const key = bw + "x" + bh;
+  let sprite = icebergCache.get(key);
+  if (!sprite) {
+    sprite = document.createElement("canvas");
+    sprite.width = Math.ceil((bw + 24) / PX);
+    sprite.height = Math.ceil((bh + 18) / PX);
+    const g = sprite.getContext("2d");
+    g.setTransform(1 / PX, 0, 0, 1 / PX, (bw / 2 + 12) / PX, bh / PX);
+    const rows = Math.max(3, Math.round(bh / 12));
+    for (let i = 0; i < rows; i++) {
+      const t = i / rows;
+      const rw = Math.round((bw * (0.42 + 0.58 * t)) / 6) * 6;
+      const y = -bh + i * 12;
+      g.fillStyle = "#dff6ff"; g.fillRect(-rw / 2, y, rw * 0.55, 12);
+      g.fillStyle = "#8fd0ee"; g.fillRect(-rw / 2 + rw * 0.55, y, rw * 0.45, 12);
+      if (i === 0) { g.fillStyle = "#ffffff"; g.fillRect(-rw / 2, y, rw, 6); }
+    }
+    g.fillStyle = "rgba(255,255,255,0.75)";
+    for (let fx = -bw / 2; fx < bw / 2; fx += 24) g.fillRect(fx, 3, 14, 4);
+    icebergCache.set(key, sprite);
+    if (icebergCache.size > 24) icebergCache.delete(icebergCache.keys().next().value);
+  }
+  ctx.drawImage(sprite, x - bw / 2 - 12, baseY - bh + bob, bw + 24, bh + 18);
+}
+/* Shimmering water: flat bands plus animated sparkle dashes. */
+function waterBand(ctx, view, y, colA, colB, sparkCol, f, time) {
+  if (y > view.h) return;
+  for (let yy = Math.max(0, y), i = 0; yy < view.h; yy += 14, i++) {
+    ctx.fillStyle = i % 2 ? colB : colA;
+    ctx.fillRect(0, yy, view.w, 14);
+  }
+  ctx.fillStyle = sparkCol;
+  for (let i = 0; i < 56; i++) {
+    const span = view.w + 80;
+    const sx = ((hash(i * 2.9) * 1500 + time * (0.35 + hash(i) * 0.7) - Camera.x * f) % span + span) % span - 40;
+    const sy = y + 8 + hash(i * 5.3) * Math.max(10, view.h - y - 18);
+    if (Math.sin(time * 0.09 + i * 1.7) > -0.25)
+      ctx.fillRect(Math.round(sx / 3) * 3, Math.round(sy / 6) * 6, 12 + hash(i * 7.1) * 20, 4);
+  }
+}
+/* A glowing crystal cluster for cave backgrounds, with a twinkle. */
+function crystalClusterBg(ctx, x, baseY, scale, time, seed) {
+  pixelGlow(ctx, x, baseY - 42 * scale, 66 * scale, "110,230,255", 0.38);
+  const shards = [[0, 96, 30], [-30, 62, 22], [28, 74, 24], [-52, 40, 16], [50, 44, 18]];
+  for (const [dx, h, w] of shards) {
+    pixelTriangle(ctx, x + dx * scale, baseY - h * scale, w * scale, h * scale, "rgba(70,175,225,0.8)", false);
+    pixelTriangle(ctx, x + dx * scale - w * scale * 0.16, baseY - h * scale, w * scale * 0.42, h * scale, "rgba(205,248,255,0.9)", false);
+  }
+  if (Math.sin(time * 0.07 + seed * 9) > 0.72) {
+    ctx.fillStyle = "#ffffff";
+    const sx = x + 12 * scale, sy = baseY - 88 * scale;
+    ctx.fillRect(sx, sy - 7, 4, 18); ctx.fillRect(sx - 7, sy, 18, 4);
+  }
+}
+/* A distant aurora beacon on a peak: stone tower, glowing lamp and a
+   slowly sweeping stepped light beam. */
+function beaconTower(ctx, x, baseY, scale, time) {
+  const h = 92 * scale;
+  pixelTriangle(ctx, x, baseY - 26 * scale, 96 * scale, 30 * scale, "#1d3a6e", false);
+  for (let i = 0; i < 6; i++) {
+    const w = (30 - i * 2.4) * scale, y = baseY - 22 * scale - (i + 1) * (h / 6);
+    ctx.fillStyle = i % 2 ? "#33548c" : "#2a4778";
+    ctx.fillRect(x - w / 2, y, w, h / 6 + 1);
+    ctx.fillStyle = "#eaf7ff"; ctx.fillRect(x - w / 2, y, w, 4);
+  }
+  const lampY = baseY - 22 * scale - h - 12 * scale;
+  block(ctx, x - 11 * scale, lampY, 22 * scale, 16 * scale, "#ffd166");
+  block(ctx, x - 14 * scale, lampY - 7 * scale, 28 * scale, 7 * scale, "#1d3a6e");
+  pixelGlow(ctx, x, lampY + 6 * scale, 54 * scale, "255,209,102", 0.55);
+  const ang = Math.sin(time * 0.008) * 0.5;
+  for (const dir of [1, -1]) {
+    for (let d = 26; d < 250; d += 18) {
+      const bx = x + dir * Math.cos(ang) * d * scale;
+      const by = lampY + 6 * scale + dir * Math.sin(ang) * d * scale * 0.55;
+      const bw = (8 + d * 0.09) * scale;
+      ctx.fillStyle = "rgba(255,225,160," + Math.max(0, 0.20 - d * 0.0007).toFixed(3) + ")";
+      ctx.fillRect(Math.round(bx / 6) * 6, Math.round((by - bw / 2) / 6) * 6, 18 * scale, bw);
+    }
+  }
+}
+
+/* Sky (bands, dither seams, sun or stars) is static for a given
+   zone and view size, so it is rendered once and blitted. */
+const skyCache = { key: null, canvas: null };
+function drawSky(ctx, view, zone) {
+  const pal = zone.def.palette;
+  const key = zone.def.seed + "|" + Math.round(view.w) + "x" + Math.round(view.h);
+  if (skyCache.key !== key) {
+    const c = document.createElement("canvas");
+    c.width = Math.ceil(view.w / PX);
+    c.height = Math.ceil(view.h / PX);
+    const g = c.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.setTransform(1 / PX, 0, 0, 1 / PX, 0, 0);
+    const bands = pal.skyBands;
+    const bandH = Math.ceil(view.h / bands.length / 6) * 6;
+    for (let i = 0; i < bands.length; i++) {
+      const y = i * bandH;
+      if (y > view.h) break;
+      g.fillStyle = bands[i];
+      g.fillRect(0, y, view.w, Math.min(bandH, view.h - y));
+      if (i + 1 < bands.length) {
+        g.fillStyle = bands[i + 1];
+        for (let x = 0; x < view.w; x += 12) {
+          g.fillRect(x, y + bandH - 12, 6, 6);
+          g.fillRect(x + 6, y + bandH - 6, 6, 6);
+        }
       }
     }
-  }
-
-  if (pal.night && !pal.cave) {
-    /* Stars: single chunky pixels, a few with a plus sparkle */
-    for (let i = 0; i < 110; i++) {
-      const sx = Math.round((((hash(i * 3.1) * 1600 - Camera.x * 0.05) % (view.w + 40) + view.w + 40) % (view.w + 40) - 20) / 3) * 3;
-      const sy = Math.round(hash(i * 7.7) * view.h * 0.55 / 3) * 3;
-      const tw = 0.5 + 0.5 * Math.sin(time * 0.04 + i);
-      ctx.globalAlpha = 0.35 + tw * 0.6;
-      ctx.fillStyle = "#ffffff";
-      if (hash(i) > 0.88) {
-        ctx.fillRect(sx, sy - 3, 3, 9); ctx.fillRect(sx - 3, sy, 9, 3);
-      } else ctx.fillRect(sx, sy, 3, 3);
+    if (pal.night && !pal.cave) {
+      /* Stars: single chunky pixels, a few with a plus sparkle */
+      for (let i = 0; i < 110; i++) {
+        const sx = Math.round(hash(i * 3.1) * view.w / 3) * 3;
+        const sy = Math.round(hash(i * 7.7) * view.h * 0.55 / 3) * 3;
+        g.globalAlpha = 0.45 + hash(i * 1.3) * 0.55;
+        g.fillStyle = "#ffffff";
+        if (hash(i) > 0.88) {
+          g.fillRect(sx, sy - 3, 3, 9); g.fillRect(sx - 3, sy, 9, 3);
+        } else g.fillRect(sx, sy, 3, 3);
+      }
+      g.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
-    /* Moon: stepped pixel disc, dithered halo, block craters */
-    const mx = Math.round((view.w * 0.82 - (Camera.x * 0.03 % 60)) / 3) * 3;
-    const my = Math.round(view.h * 0.16 / 3) * 3;
-    pixelGlow(ctx, mx, my, 84, "210,230,255", 0.5);
-    pixelEllipse(ctx, mx, my, 27, 27, "#f4f9ff");
-    pixelEllipse(ctx, mx - 9, my - 6, 6, 6, "#b4cde6");
-    pixelEllipse(ctx, mx + 9, my + 9, 6, 4, "#b4cde6");
-    block(ctx, mx + 3, my - 15, 6, 6, "#cfe2f2");
-  }
-  if (!pal.night) {
-    /* Low sun: stepped disc with blocky rays and a dithered halo */
-    const sx = Math.round(view.w * 0.78 / 3) * 3, sy = Math.round(view.h * 0.3 / 3) * 3;
-    pixelGlow(ctx, sx, sy, 150, "255,205,150", 0.55);
-    ctx.fillStyle = "rgba(255,220,160,0.8)";
-    for (let i = 0; i < 8; i++) {
-      const a = i * Math.PI / 4 + Math.floor(time / 24) * 0.0;
-      const rx = sx + Math.round(Math.cos(a) * 48 / 6) * 6;
-      const ry = sy + Math.round(Math.sin(a) * 48 / 6) * 6;
-      ctx.fillRect(rx - 3, ry - 3, 6, 6);
-      const rx2 = sx + Math.round(Math.cos(a) * 63 / 6) * 6;
-      const ry2 = sy + Math.round(Math.sin(a) * 63 / 6) * 6;
-      if (i % 2 === 0) ctx.fillRect(rx2 - 3, ry2 - 3, 6, 6);
+    if (!pal.night) {
+      /* Low sun: stepped disc with blocky rays and a dithered halo */
+      const sx = Math.round(view.w * 0.78 / 3) * 3, sy = Math.round(view.h * 0.3 / 3) * 3;
+      pixelGlow(g, sx, sy, 150, "255,205,150", 0.55);
+      g.fillStyle = "rgba(255,220,160,0.8)";
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4;
+        const rx = sx + Math.round(Math.cos(a) * 48 / 6) * 6;
+        const ry = sy + Math.round(Math.sin(a) * 48 / 6) * 6;
+        g.fillRect(rx - 3, ry - 3, 6, 6);
+        const rx2 = sx + Math.round(Math.cos(a) * 63 / 6) * 6;
+        const ry2 = sy + Math.round(Math.sin(a) * 63 / 6) * 6;
+        if (i % 2 === 0) g.fillRect(rx2 - 3, ry2 - 3, 6, 6);
+      }
+      pixelEllipse(g, sx, sy, 33, 33, "#ffd98a");
+      pixelEllipse(g, sx, sy, 27, 27, "#fff3da");
     }
-    pixelEllipse(ctx, sx, sy, 33, 33, "#ffd98a");
-    pixelEllipse(ctx, sx, sy, 27, 27, "#fff3da");
+    skyCache.key = key;
+    skyCache.canvas = c;
   }
+  ctx.drawImage(skyCache.canvas, 0, 0, view.w, view.h);
+}
 
-  /* Aurora ribbons: stepped columns of flat colour, fading down in
-     discrete alpha bands with dither holes — no smooth wash. */
-  if (pal.aurora > 0) {
+/* Moon sprite (it drifts very slowly against the camera). */
+let moonSprite = null;
+function drawMoon(ctx, view) {
+  if (!moonSprite) {
+    moonSprite = document.createElement("canvas");
+    moonSprite.width = 80; moonSprite.height = 80;
+    const g = moonSprite.getContext("2d");
+    g.setTransform(1 / PX, 0, 0, 1 / PX, 40, 40);
+    pixelGlow(g, 0, 0, 84, "210,230,255", 0.5);
+    pixelEllipse(g, 0, 0, 27, 27, "#f4f9ff");
+    pixelEllipse(g, -9, -6, 6, 6, "#b4cde6");
+    pixelEllipse(g, 9, 9, 6, 4, "#b4cde6");
+    block(g, 3, -15, 6, 6, "#cfe2f2");
+  }
+  const mx = Math.round((view.w * 0.82 - (Camera.x * 0.03 % 60)) / 3) * 3;
+  const my = Math.round(view.h * 0.16 / 3) * 3;
+  ctx.drawImage(moonSprite, mx - 120, my - 120, 240, 240);
+}
+
+/* Aurora ribbons move slowly, so they are re-rendered into an
+   offscreen canvas every sixth frame and blitted in between —
+   the same stepped, dithered ribbons for a fraction of the cost. */
+const auroraCache = { key: null, canvas: null, frame: -99 };
+function drawAurora(ctx, view, pal, time) {
+  const key = Math.round(view.w) + "x" + Math.round(view.h) + "|" + pal.aurora;
+  if (auroraCache.key !== key || time - auroraCache.frame >= 6 || time < auroraCache.frame) {
+    if (auroraCache.key !== key) {
+      auroraCache.canvas = document.createElement("canvas");
+      auroraCache.canvas.width = Math.ceil(view.w / PX);
+      auroraCache.canvas.height = Math.ceil(view.h / PX);
+      auroraCache.key = key;
+    }
+    const g = auroraCache.canvas.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, auroraCache.canvas.width, auroraCache.canvas.height);
+    g.setTransform(1 / PX, 0, 0, 1 / PX, 0, 0);
     const ribbons = [
       { rgb: "60,255,170", y: 0.10, amp: 36, speed: 0.008 },
       { rgb: "70,190,255", y: 0.18, amp: 46, speed: 0.006 },
@@ -2384,113 +3183,278 @@ function drawBackground(ctx, view, zone, time) {
       { rgb: "150,90,255", y: 0.24, amp: 30, speed: 0.005 },
     ];
     for (const r of ribbons) {
-      for (let x = 0; x < view.w; x += 12) {
+      for (let x = 0; x < view.w; x += 24) {
         const wave = Math.sin(x * 0.006 + time * r.speed + Camera.x * 0.0006) * r.amp
                    + Math.sin(x * 0.017 - time * r.speed * 1.7) * r.amp * 0.35;
         const top = Math.round((view.h * r.y + wave) / 6) * 6;
-        /* Bright crest, then three fading bands below it */
-        ctx.fillStyle = "rgba(" + r.rgb + "," + Math.min(0.85, 0.55 * pal.aurora).toFixed(2) + ")";
-        ctx.fillRect(x, top, 12, 6);
+        /* Bright crest, then fading bands below it (solid bands are
+           one rectangle; the deep bands keep their dither holes) */
+        g.fillStyle = "rgba(" + r.rgb + "," + Math.min(0.85, 0.55 * pal.aurora).toFixed(2) + ")";
+        g.fillRect(x, top, 24, 6);
         for (let b = 0; b < 4; b++) {
           const a = 0.34 * pal.aurora * (1 - b / 4);
-          ctx.fillStyle = "rgba(" + r.rgb + "," + a.toFixed(2) + ")";
-          for (let y = 0; y < 18; y += 6) {
-            if (b >= 2 && ((x / 12 + y / 6 + b) % 2 === 0)) continue; /* dither */
-            ctx.fillRect(x, top + 6 + b * 18 + y, 12, 6);
+          g.fillStyle = "rgba(" + r.rgb + "," + a.toFixed(2) + ")";
+          if (b < 2) {
+            g.fillRect(x, top + 6 + b * 18, 24, 18);
+          } else {
+            for (let y = 0; y < 18; y += 6) {
+              if (((x / 24 + y / 6 + b) % 2 === 0)) continue; /* dither */
+              g.fillRect(x, top + 6 + b * 18 + y, 12, 6);
+              g.fillRect(x + 12, top + 6 + b * 18 + y, 12, 6);
+            }
           }
         }
       }
       /* Hanging rays under the main ribbon: short pixel columns */
       if (r.y === 0.10) {
-        ctx.fillStyle = "rgba(120,255,200," + (0.22 * pal.aurora).toFixed(2) + ")";
+        g.fillStyle = "rgba(120,255,200," + (0.22 * pal.aurora).toFixed(2) + ")";
         for (let x = 12; x < view.w; x += 36) {
           const wave = Math.sin(x * 0.006 + time * r.speed + Camera.x * 0.0006) * r.amp;
           const top = Math.round((view.h * r.y + wave) / 6) * 6;
           const len = Math.round((42 + Math.sin(x * 0.11 + time * 0.03) * 21) / 6) * 6;
-          for (let y = 0; y < len; y += 12) ctx.fillRect(x, top + 30 + y, 6, 6);
+          for (let y = 0; y < len; y += 12) g.fillRect(x, top + 30 + y, 6, 6);
         }
       }
     }
+    auroraCache.frame = time;
   }
+  ctx.drawImage(auroraCache.canvas, 0, 0, view.w, view.h);
+}
 
-  if (!pal.cave && !pal.night) {
-    /* Pixel clouds: stepped puffs with a flat shaded underside */
-    for (let i = 0; i < 7; i++) {
+/* Cloud sprites: stepped puffs drawn once, scaled per cloud. */
+let cloudSprite = null, wispSprite = null;
+function getCloudSprite() {
+  if (!cloudSprite) {
+    cloudSprite = document.createElement("canvas");
+    cloudSprite.width = 92; cloudSprite.height = 44;
+    const g = cloudSprite.getContext("2d");
+    g.setTransform(1 / PX, 0, 0, 1 / PX, 46, 22);
+    pixelEllipse(g, 0, 6, 45, 12, "rgba(255,214,190,0.75)");
+    pixelEllipse(g, 0, 0, 45, 15, "rgba(255,248,238,0.9)");
+    pixelEllipse(g, -30, 6, 30, 12, "rgba(255,248,238,0.9)");
+    pixelEllipse(g, 33, 6, 33, 12, "rgba(255,248,238,0.9)");
+    pixelEllipse(g, -9, -9, 27, 12, "#ffffff");
+  }
+  return cloudSprite;
+}
+function getWispSprite() {
+  if (!wispSprite) {
+    wispSprite = document.createElement("canvas");
+    wispSprite.width = 112; wispSprite.height = 30;
+    const g = wispSprite.getContext("2d");
+    g.setTransform(1 / PX, 0, 0, 1 / PX, 56, 15);
+    pixelEllipse(g, 0, 7, 95, 13, "rgba(255,110,160,0.35)");
+    pixelEllipse(g, 0, 0, 95, 15, "rgba(70,50,140,0.55)");
+    pixelEllipse(g, -45, 5, 55, 11, "rgba(70,50,140,0.55)");
+  }
+  return wispSprite;
+}
+
+function drawBackground(ctx, view, zone, time) {
+  const pal = zone.def.palette;
+  drawSky(ctx, view, zone);
+  if (pal.night && !pal.cave) drawMoon(ctx, view);
+  if (pal.aurora > 0) drawAurora(ctx, view, pal, time);
+
+  if (!pal.night) {
+    const sprite = getCloudSprite();
+    for (let i = 0; i < 10; i++) {
       const cx = Math.round((((i * 340 + time * 0.22 - Camera.x * 0.12) % (view.w + 360) + view.w + 360) % (view.w + 360) - 180) / 3) * 3;
-      const cy = Math.round(view.h * (0.10 + hash(i * 3.7) * 0.2) / 3) * 3;
+      const cy = Math.round(view.h * (0.08 + hash(i * 3.7) * 0.38) / 3) * 3;
       const sc = 0.7 + hash(i * 1.9) * 0.9;
-      pixelEllipse(ctx, cx, cy + 6 * sc, 45 * sc, 12 * sc, "rgba(255,214,190,0.75)");
-      pixelEllipse(ctx, cx, cy, 45 * sc, 15 * sc, "rgba(255,248,238,0.9)");
-      pixelEllipse(ctx, cx - 30 * sc, cy + 6 * sc, 30 * sc, 12 * sc, "rgba(255,248,238,0.9)");
-      pixelEllipse(ctx, cx + 33 * sc, cy + 6 * sc, 33 * sc, 12 * sc, "rgba(255,248,238,0.9)");
-      pixelEllipse(ctx, cx - 9 * sc, cy - 9 * sc, 27 * sc, 12 * sc, "#ffffff");
+      ctx.drawImage(sprite, cx - 138 * sc, cy - 66 * sc, 276 * sc, 132 * sc);
     }
   }
+  const zoneIdx = ZONE_DEFS.indexOf(zone.def);
   if (pal.cave) {
-    /* Cave glow crystals + stalactites in the far layer, all stepped */
-    for (let i = 0; i < 26; i++) {
-      const wx = i * 310 + hash(i * 1.3) * 140;
-      const sx = Math.round((wx - Camera.x * 0.35) / 3) * 3;
-      if (sx < -120 || sx > view.w + 120) continue;
-      const baseY = Math.round((view.h * 0.94 - Math.max(-120, Math.min(220, (Camera.y - 420) * 0.22))) / 3) * 3;
-      const hgt = Math.round((60 + hash(i * 2.9) * 130) / 6) * 6;
-      pixelGlow(ctx, sx, baseY - hgt / 2, 72, "110,230,255", 0.4);
-      pixelTriangle(ctx, sx, baseY - hgt, 36, hgt, "rgba(90,190,230,0.55)", false);
-      pixelTriangle(ctx, sx, baseY - hgt, 15, hgt, "rgba(190,245,255,0.75)", false);
+    /* Crystal Caves, back to front: far cavern wall, drifting glow
+       motes, light shafts, mid rock with crystal clusters, the
+       underground lake with reflections, near stalactites. */
+    ridgeStrip(ctx, view, "cave-far", 0.14, 1.02, 330, "#24104e", "#3b1d8f", 4.2, "rgba(120,80,220,0.25)");
+    for (let i = 0; i < 42; i++) {
+      const span = view.w + 60;
+      const mx = ((hash(i * 3.7) * 1500 - Camera.x * 0.3 + Math.sin(time * 0.02 + i) * 14) % span + span) % span - 30;
+      const my = hash(i * 6.1) * view.h * 0.72 + Math.sin(time * 0.03 + i * 2.1) * 8;
+      ctx.globalAlpha = 0.3 + 0.55 * Math.abs(Math.sin(time * 0.05 + i * 1.3));
+      ctx.fillStyle = i % 5 === 0 ? "#ff9ee2" : "#8ff2ff";
+      ctx.fillRect(Math.round(mx / 3) * 3, Math.round(my / 3) * 3, 5, 5);
     }
-    /* Stalactite ceiling: stepped hanging spikes */
-    for (let x = 0; x < view.w + 48; x += 48) {
-      const depth = Math.round((34 + hash(Math.floor((x + Camera.x * 0.5) / 48) * 4.7) * 74) / 6) * 6;
-      ctx.fillStyle = "#0d2440";
-      ctx.fillRect(x, 0, 48, 12);
-      pixelTriangle(ctx, x + 24, 6, 42, depth, "#0d2440", true);
-      pixelTriangle(ctx, x + 24, 6, 18, Math.round(depth * 0.7 / 6) * 6, "#16365c", true);
+    ctx.globalAlpha = 1;
+    /* Light shafts slanting from cracks in the ceiling */
+    drawStrip(ctx, view, "cave-shafts", 0.3, 0, 0, 486, (g, chunkX) => {
+      for (let wx = Math.floor((chunkX - 700) / 920) * 920 + 430; wx < chunkX + STRIP_W + 60; wx += 920) {
+        for (let i = 0; i < 26; i++) {
+          g.fillStyle = "rgba(150,240,255," + (0.085 - i * 0.0026).toFixed(3) + ")";
+          g.fillRect(Math.round((wx + i * 7) / 6) * 6, i * 18, 54 - i, 18);
+        }
+      }
+    });
+    const lakeY = view.h * 0.90 - (Camera.y - 180) * 0.16;
+    ridgeStrip(ctx, view, "cave-mid", 0.34, 1.04, 215, "#173a6e", null, 9.7, "rgba(90,200,230,0.20)");
+    const clusterScale = Math.max(1, Math.min(1.6, view.h / 640));
+    drawStrip(ctx, view, "cave-clusters", 0.35, lakeY + 6, 264, 288, (g, chunkX) => {
+      const firstC = Math.floor((chunkX - 200) / 340) - 1;
+      for (let i = firstC; i < firstC + Math.ceil((STRIP_W + 400) / 340) + 2; i++) {
+        const cx = i * 340 + hash(i * 1.3) * 150;
+        if (cx < chunkX - 180 || cx > chunkX + STRIP_W + 180) continue;
+        crystalClusterBg(g, Math.round(cx / 3) * 3, 0, (0.75 + hash(i * 2.9) * 0.65) * clusterScale, i * 37, i);
+        const sx2 = cx + 165;
+        pixelTriangle(g, sx2, -66 - hash(i * 4.1) * 60, 54, 72 + hash(i * 4.1) * 60, "#10294e", false);
+      }
+    });
+    waterBand(ctx, view, lakeY + 8, "#0a4a6e", "#0d5e86", "rgba(160,240,255,0.65)", 0.4, time);
+    /* Crystal reflections shimmering in the lake */
+    const firstC = Math.floor(Camera.x * 0.35 / 340) - 1;
+    for (let i = firstC; i < firstC + Math.ceil(view.w / 340) + 3; i++) {
+      const cx = i * 340 + hash(i * 1.3) * 150 - Camera.x * 0.35;
+      if (cx < -140 || cx > view.w + 140) continue;
+      for (let j = 0; j < 7; j++) {
+        const ry = lakeY + 16 + j * 13;
+        if (ry > view.h - 6) break;
+        const wob = Math.sin(time * 0.08 + j * 1.4 + cx) * 7;
+        ctx.fillStyle = "rgba(140,235,255," + (0.5 - j * 0.06).toFixed(2) + ")";
+        ctx.fillRect(Math.round((cx - 20 + wob) / 3) * 3, ry, 40 - j * 4, 5);
+      }
+    }
+    /* Stalactite ceilings, two depths */
+    for (const layer of [{ f: 0.3, col: "#1a2f5e", hi: "#2a4a86", step: 64, depth: 96, id: "cave-stal-far" },
+                         { f: 0.55, col: "#0a1c38", hi: "#16365c", step: 92, depth: 140, id: "cave-stal-near" }]) {
+      drawStrip(ctx, view, layer.id, layer.f, 0, 0, layer.depth + 90, (g, chunkX) => {
+        const first = Math.floor(chunkX / layer.step) - 1;
+        for (let i = first; i < first + Math.ceil(STRIP_W / layer.step) + 3; i++) {
+          const x = i * layer.step;
+          const depth = Math.round((30 + hash(i * 4.7 + layer.f * 10) * layer.depth) / 6) * 6;
+          g.fillStyle = layer.col;
+          g.fillRect(x, -6, layer.step + 2, 16);
+          pixelTriangle(g, x + layer.step / 2, 4, layer.step * 0.86, depth, layer.col, true);
+          pixelTriangle(g, x + layer.step / 2 - 6, 4, layer.step * 0.34, Math.round(depth * 0.72 / 6) * 6, layer.hi, true);
+          if (hash(i * 8.3) > 0.78) {
+            g.fillStyle = "#8ff2ff";
+            g.fillRect(x + layer.step / 2 - 3, depth * 0.45, 6, 12);
+          }
+        }
+      });
+    }
+  } else if (zoneIdx === 0) {
+    /* Ice Shelf, back to front: glacier range, the sea with bobbing
+       icebergs, teal ice cliffs with warm strata, pine ridge, birds. */
+    ridgeStrip(ctx, view, "ice-far", 0.12, 0.84, 265, "#8fd8f2", "#ffffff", 1.6, "rgba(255,255,255,0.35)");
+    const seaY = view.h * 0.80 - (Camera.y - 180) * 0.10;
+    waterBand(ctx, view, seaY, "#0e7fc4", "#1293d8", "rgba(210,248,255,0.8)", 0.22, time);
+    const firstB = Math.floor(Camera.x * 0.24 / 540) - 1;
+    for (let i = firstB; i < firstB + Math.ceil(view.w / 540) + 3; i++) {
+      const bx = i * 540 + hash(i * 2.2) * 220 - Camera.x * 0.24;
+      if (bx < -220 || bx > view.w + 220) continue;
+      const bScale = Math.max(1, Math.min(1.6, view.h / 640));
+      const bw = (150 + hash(i * 3.9) * 170) * bScale, bh = (62 + hash(i * 5.7) * 78) * bScale;
+      iceberg(ctx, Math.round(bx / 3) * 3, seaY + 34 + hash(i * 7.3) * 44, bw, bh,
+              Math.round(Math.sin(time * 0.02 + i * 1.8) * 3 / 3) * 3);
+    }
+    ridgeStrip(ctx, view, "ice-mid", 0.42, 0.99, 155, "#1d8fb8", "#eaf7ff", 6.4, "rgba(255,158,100,0.55)");
+    pineStrip(ctx, view, "ice-pines", 0.47, 0.965, "#14584a", "#eaf7ff", 3.1, 0.8);
+    /* Distant birds, flapping pixel chevrons */
+    ctx.fillStyle = "rgba(10,50,90,0.75)";
+    for (let i = 0; i < 6; i++) {
+      const span = view.w + 160;
+      const bx = ((i * 330 + time * (0.55 + hash(i) * 0.4) - Camera.x * 0.08) % span + span) % span - 80;
+      const by = view.h * (0.16 + hash(i * 3.3) * 0.2) + Math.sin(time * 0.05 + i * 2) * 7;
+      const flap = Math.sin(time * 0.22 + i * 1.6) > 0 ? -5 : 4;
+      ctx.fillRect(bx - 11, by + flap, 10, 4);
+      ctx.fillRect(bx + 2, by + flap, 10, 4);
+      ctx.fillRect(bx - 2, by, 6, 4);
     }
   } else {
-    /* Distant icebergs / peaks, two parallax layers of stepped
-       columns with a pale snow band along each crest. */
-    for (const layer of [{ f: 0.18, col: pal.far, cap: "#ffffff", base: 0.80, hgt: 190 },
-                         { f: 0.42, col: pal.mid, cap: "#eaf7ff", base: 0.92, hgt: 130 }]) {
-      const baseY = view.h * layer.base - (Camera.y - 180) * layer.f * 0.45;
-      ctx.globalAlpha = layer.f < 0.3 ? 0.8 : 0.92;
-      for (let x = -24; x < view.w + 24; x += 24) {
-        const wx = x + Camera.x * layer.f;
-        const y = Math.round((baseY - (Math.sin(wx * 0.004) * 0.5 + Math.sin(wx * 0.011 + 2) * 0.3 + 0.8) * layer.hgt * 0.62) / 12) * 12;
-        ctx.fillStyle = layer.col;
-        ctx.fillRect(x, y, 24, view.h - y + 24);
-        ctx.fillStyle = layer.cap;
-        ctx.globalAlpha *= 0.85;
-        ctx.fillRect(x, y, 24, 9);
-        ctx.globalAlpha /= 0.85;
-        /* Dithered shading down the right of each column */
-        ctx.fillStyle = "rgba(6,32,64,0.18)";
-        for (let yy = y + 18; yy < view.h; yy += 24) ctx.fillRect(x + 15, yy, 6, 6);
+    /* Aurora Summit, back to front: far indigo range with a distant
+       beacon, nearer teal range, pine forest, drifting mist. */
+    const cycle = Math.floor(time / 430), phase = time % 430;
+    if (phase < 34) {  /* occasional shooting star */
+      const sx = view.w * (0.15 + hash(cycle * 3.1) * 0.6) + phase * 11;
+      const sy = view.h * 0.10 + phase * 5;
+      ctx.fillStyle = "#ffffff";
+      for (let i = 0; i < 6; i++)
+        ctx.fillRect(Math.round((sx - i * 13) / 3) * 3, Math.round((sy - i * 6) / 3) * 3, 9 - i, 4);
+    }
+    /* Night cloud wisps with a pink underside */
+    const wisp = getWispSprite();
+    for (let i = 0; i < 5; i++) {
+      const span = view.w + 420;
+      const cx = ((i * 430 + time * 0.16 - Camera.x * 0.07) % span + span) % span - 210;
+      const cy = view.h * (0.30 + hash(i * 2.7) * 0.18);
+      ctx.drawImage(wisp, cx - 168, cy - 45, 336, 90);
+    }
+    ridgeStrip(ctx, view, "summit-far", 0.12, 0.86, 280, "#2a2a8f", "#d8f6ff", 2.9, "rgba(120,255,200,0.22)");
+    const firstBeacon = Math.floor(Camera.x * 0.2 / 2900) - 1;
+    for (let i = firstBeacon; i < firstBeacon + 3; i++) {
+      const bx = i * 2900 + 1500 - Camera.x * 0.2;
+      if (bx < -320 || bx > view.w + 320) continue;
+      beaconTower(ctx, Math.round(bx / 3) * 3,
+                  view.h * 0.74 - (Camera.y - 180) * 0.09,
+                  0.9 * Math.max(1, Math.min(1.6, view.h / 640)), time);
+    }
+    ridgeStrip(ctx, view, "summit-mid", 0.32, 0.97, 185, "#1d4a7a", "#eaf7ff", 8.2, "rgba(82,255,168,0.25)");
+    pineStrip(ctx, view, "summit-pines", 0.5, 0.995, "#0b2e3e", "#d8f6ff", 7.7, 1.05);
+    /* Mist bands drifting through the pines */
+    for (let band = 0; band < 2; band++) {
+      const my = view.h * (0.80 + band * 0.11) - (Camera.y - 180) * 0.2;
+      ctx.fillStyle = "rgba(220,245,255,0.13)";
+      for (let x = 0; x < view.w; x += 48) {
+        const wob = Math.sin(x * 0.01 + time * 0.02 + band * 2 + Camera.x * 0.001) * 7;
+        if (((x / 48 + band) % 2) === 0) ctx.fillRect(x, Math.round((my + wob) / 6) * 6, 48, 12);
       }
-      ctx.globalAlpha = 1;
     }
   }
 }
 
+/* Terrain is static, so it is pre-rendered into 480px-wide chunks
+   covering the full height of the three routes and blitted. The
+   next chunk in the direction of travel is warmed up early, so
+   at top speed a frame is three blits, not thousands of tiles. */
+const TERRAIN_CHUNK = 480, TERRAIN_TOP = -180, TERRAIN_H = 1560;
+const terrainCache = new Map();
+function terrainChunk(zone, idx) {
+  const key = zone.def.seed + "|" + idx;
+  let c = terrainCache.get(key);
+  if (c) { terrainCache.delete(key); terrainCache.set(key, c); return c; }
+  c = document.createElement("canvas");
+  c.width = TERRAIN_CHUNK / PX;
+  c.height = TERRAIN_H / PX;
+  const g = c.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.setTransform(1 / PX, 0, 0, 1 / PX, -idx * TERRAIN_CHUNK / PX, -TERRAIN_TOP / PX);
+  drawTerrainChunk(g, zone, idx * TERRAIN_CHUNK, (idx + 1) * TERRAIN_CHUNK);
+  terrainCache.set(key, c);
+  if (terrainCache.size > 22) terrainCache.delete(terrainCache.keys().next().value);
+  return c;
+}
 function drawTerrain(ctx, view, zone, time) {
+  const first = Math.floor(Camera.x / TERRAIN_CHUNK);
+  const last = Math.floor((Camera.x + view.w) / TERRAIN_CHUNK);
+  for (let i = first; i <= last; i++) {
+    const c = terrainChunk(zone, i);
+    ctx.drawImage(c, i * TERRAIN_CHUNK, TERRAIN_TOP, TERRAIN_CHUNK, TERRAIN_H);
+  }
+  if (warmBudget > 0 && Camera.x + view.w > (last + 1) * TERRAIN_CHUNK - 380 &&
+      !terrainCache.has(zone.def.seed + "|" + (last + 1))) { warmBudget--; terrainChunk(zone, last + 1); }
+  if (warmBudget > 0 && first > 0 && Camera.x < first * TERRAIN_CHUNK + 380 &&
+      !terrainCache.has(zone.def.seed + "|" + (first - 1))) { warmBudget--; terrainChunk(zone, first - 1); }
+}
+function drawTerrainChunk(ctx, zone, x0, x1) {
   const pal = zone.def.palette;
-  const bottom = Camera.y + view.h + 80;
   const colW = 12; /* chunky tile columns */
-  const startX = Math.floor(Camera.x / colW) * colW - colW;
-  const endX = Camera.x + view.w + colW;
   /* Each route is a thick ice slab, so the routes below stay visible
      and a fall reads clearly as dropping to the next route down. */
   const slabDepth = [88, 106, 320];
-  for (const path of zone.basePaths.concat(zone.floorPaths)) {
-    if (path.maxX < Camera.x - 40 || path.minX > Camera.x + view.w + 40) continue;
+  if (!zone.allPaths) zone.allPaths = zone.basePaths.concat(zone.floorPaths);
+  for (const path of zone.allPaths) {
+    if (path.maxX < x0 - 40 || path.minX > x1 + 40) continue;
     const depth = path.floorGap ? 96 : slabDepth[path.tier];
-    for (let x = Math.max(startX, Math.floor(path.minX / colW) * colW);
-         x < Math.min(endX, path.maxX + colW); x += colW) {
+    for (let x = Math.max(x0, Math.floor(path.minX / colW) * colW);
+         x < Math.min(x1, path.maxX + colW); x += colW) {
       if (path.floorGap && (x < path.floorGap.x1 - colW || x > path.floorGap.x2)) continue;
       const hit = pathSAtX(path, x + colW / 2);
       if (!hit) continue;
       const top = Math.round(hit.y / 6) * 6; /* stepped pixel surface */
-      if (top > bottom || top + depth < Camera.y - 60) continue;
-      const slabBottom = Math.min(bottom, top + depth);
+      const slabBottom = top + depth;
       /* Body with a chequered tile pattern */
       ctx.fillStyle = pal.groundDeep;
       ctx.fillRect(x, top, colW + 0.5, slabBottom - top);
@@ -2519,8 +3483,7 @@ function drawTerrain(ctx, view, zone, time) {
       }
       /* Sparkle flecks in the ice */
       if (hash(x * 0.37 + path.tier * 9) > 0.66) {
-        const tw = 0.45 + 0.55 * Math.abs(Math.sin(time * 0.06 + x * 0.4));
-        ctx.fillStyle = "rgba(255,255,255," + tw.toFixed(2) + ")";
+        ctx.fillStyle = "rgba(255,255,255,0.75)";
         ctx.fillRect(x + 3 + hash(x) * 6, top + 8, 3, 3);
         ctx.fillRect(x + 3 + hash(x * 2.3) * 6, top + 34 + hash(x * 1.7) * 40, 3, 3);
       }
@@ -2529,8 +3492,9 @@ function drawTerrain(ctx, view, zone, time) {
   /* Support pillars tie the high and mid slabs to the route below. */
   for (let tier = 0; tier < 2; tier++) {
     const step = 860, offset = tier * 430;
-    const first = Math.floor((Camera.x - offset) / step) * step + offset;
-    for (let x = first; x < Camera.x + view.w + step; x += step) {
+    const first = Math.floor((x0 - 80 - offset) / step) * step + offset;
+    for (let x = first; x < x1 + step; x += step) {
+      if (x + 64 < x0 || x > x1) continue;
       const topY = zone.surfaceAtTier(tier, x + 32);
       const botY = zone.surfaceAtTier(tier + 1, x + 32);
       if (topY === null || botY === null) continue;
@@ -2543,8 +3507,7 @@ function drawTerrain(ctx, view, zone, time) {
   }
   /* Loops: a ribbon of pixel blocks with support struts */
   for (const l of zone.loops) {
-    if (l.cx + zone.loopR < Camera.x - 60 || l.cx - zone.loopR > Camera.x + view.w + 60) continue;
-    if (l.groundY < Camera.y - 320 || l.groundY > Camera.y + view.h + 160) continue;
+    if (l.cx + zone.loopR < x0 - 60 || l.cx - zone.loopR > x1 + 60) continue;
     block(ctx, l.cx - zone.loopR * 0.72 - 4, l.groundY - zone.loopR * 0.72, 9, zone.loopR * 0.72, "rgba(20,70,110,0.55)");
     block(ctx, l.cx + zone.loopR * 0.72 - 4, l.groundY - zone.loopR * 0.72, 9, zone.loopR * 0.72, "rgba(20,70,110,0.55)");
     const steps = 56;
@@ -2560,10 +3523,11 @@ function drawTerrain(ctx, view, zone, time) {
   /* Tunnel arches over the low route in the caves and lake tunnel. */
   if (pal.cave || zone.def.gimmick === "crack") {
     const step = 720;
-    const first = Math.floor(Camera.x / step) * step;
-    for (let x = first; x < Camera.x + view.w + step; x += step) {
+    const first = Math.floor((x0 - 220) / step) * step;
+    for (let x = first; x < x1 + step; x += step) {
+      if (x + 188 < x0 || x - 8 > x1) continue;
       const gy = zone.surfaceAtTier(2, x + 90);
-      if (gy === null || gy < Camera.y - 80 || gy > Camera.y + view.h + 220) continue;
+      if (gy === null) continue;
       ctx.fillStyle = pal.cave ? "rgba(16,44,78,0.85)" : "rgba(70,140,185,0.75)";
       ctx.fillRect(x, gy - 178, 34, 178);
       ctx.fillRect(x + 146, gy - 178, 34, 178);
@@ -2579,14 +3543,15 @@ function drawTerrain(ctx, view, zone, time) {
   /* Ground decorations on every route: ice shards / pines / crystals */
   const decoStep = 170;
   for (let tier = 0; tier < 3; tier++) {
-    const first = Math.floor((Camera.x - tier * 57) / decoStep) * decoStep + tier * 57;
-    for (let x = first; x < Camera.x + view.w + decoStep; x += decoStep) {
+    const first = Math.floor((x0 - 120 - tier * 57) / decoStep) * decoStep + tier * 57;
+    for (let x = first; x < x1 + decoStep; x += decoStep) {
       const h1 = hash(x * 0.913 + tier * 31.7);
       if (h1 < 0.38) continue;
       const dx = x + h1 * 90;
+      if (dx < x0 - 70 || dx > x1 + 70) continue;
       if (zone.loops.some(l => l.tier === tier && Math.abs(dx - l.cx) < zone.loopR + 30)) continue;
       const gy = zone.surfaceAtTier(tier, dx);
-      if (gy === null || gy < Camera.y - 90 || gy > Camera.y + view.h + 90) continue;
+      if (gy === null) continue;
       if (pal.cave) {
         const s = 0.7 + h1 * 0.8;
         block(ctx, dx - 5 * s, gy - 34 * s, 10 * s, 34 * s, "#57c8e8");
@@ -3089,6 +4054,7 @@ function drawParticles(ctx) {
 
 function render(ctx, view, time) {
   const zone = Game.zone;
+  warmBudget = 2;
   drawBackground(ctx, view, zone, time);
   ctx.save();
   const shakeX = Game.shake > 0 ? (Math.random() - 0.5) * Game.shake * 2 : 0;
@@ -3106,20 +4072,22 @@ function render(ctx, view, time) {
      Speed reads from the world rushing past and the snow puffs
      Pebble kicks up — not from streaks across the screen. */
 
-  /* Near foreground ice silhouettes for depth: stepped columns */
-  ctx.fillStyle = zone.def.palette.cave ? "rgba(8,20,44,0.55)" : "rgba(16,52,92,0.38)";
-  const fgStep = 190;
-  const fgFirst = Math.floor(Camera.x * 1.3 / fgStep) * fgStep;
-  for (let wx = fgFirst; wx < Camera.x * 1.3 + view.w + fgStep; wx += fgStep) {
-    const sx = Math.round((wx - Camera.x * 1.3) / 6) * 6;
-    const hgt = Math.round((26 + hash(wx * 0.61) * 64) / 6) * 6;
-    const wid = Math.round((60 + hash(wx * 1.13) * 70) / 12) * 12;
-    for (let cx = -wid / 2; cx < wid / 2; cx += 12) {
-      const t = 1 - Math.abs(cx) / (wid / 2);
-      const colH = Math.round(hgt * (0.25 + t * 0.75) / 6) * 6;
-      if (colH > 0) ctx.fillRect(sx + cx, view.h - colH, 12, colH + 6);
+  /* Near foreground ice silhouettes for depth: stepped columns,
+     pre-rendered into strips like the background layers */
+  drawStrip(ctx, view, "fg-" + zone.def.seed, 1.3, view.h, 102, 108, (g, chunkX) => {
+    g.fillStyle = zone.def.palette.cave ? "rgba(8,20,44,0.55)" : "rgba(16,52,92,0.38)";
+    const fgStep = 190;
+    const fgFirst = Math.floor((chunkX - 160) / fgStep) * fgStep;
+    for (let wx = fgFirst; wx < chunkX + STRIP_W + fgStep; wx += fgStep) {
+      const hgt = Math.round((26 + hash(wx * 0.61) * 64) / 6) * 6;
+      const wid = Math.round((60 + hash(wx * 1.13) * 70) / 12) * 12;
+      for (let cx = -wid / 2; cx < wid / 2; cx += 12) {
+        const t = 1 - Math.abs(cx) / (wid / 2);
+        const colH = Math.round(hgt * (0.25 + t * 0.75) / 6) * 6;
+        if (colH > 0) g.fillRect(wx + cx, -colH, 12, colH + 6);
+      }
     }
-  }
+  });
   /* Falling snow over everything (not in the caves): square pixel
      flakes drifting gently down. Their fall ignores Pebble's
      speed, so they stay flakes however fast he runs. */
@@ -3157,14 +4125,23 @@ const UI = {
     $("progress-wrap").classList.toggle("hidden", !inGame);
     $("controls").classList.toggle("hidden", screenId !== null);
   },
+  _hudCache: {},
   refreshHUD() {
-    $("hud-crystals").textContent = Game.crystals;
-    $("hud-lives").textContent = Math.max(0, Game.lives);
-    $("hud-time-value").textContent = formatTime(Game.timer);
+    const c = this._hudCache;
+    const set = (id, key, value) => {
+      if (c[key] !== value) { c[key] = value; $(id).textContent = value; }
+    };
+    set("hud-crystals", "crystals", Game.crystals);
+    set("hud-lives", "lives", Math.max(0, Game.lives));
+    set("hud-time-value", "time", formatTime(Game.timer));
     /* Progress to the beacon. No route label: Pebble explores blind. */
     const pct = Math.max(0, Math.min(100, (Player.x / Game.zone.goal.x) * 100));
-    $("progress-fill").style.width = pct.toFixed(1) + "%";
-    $("progress-pct").textContent = Math.floor(pct) + "%";
+    const pctText = Math.floor(pct) + "%";
+    if (c.pct !== pctText) {
+      c.pct = pctText;
+      $("progress-fill").style.width = pct.toFixed(1) + "%";
+      $("progress-pct").textContent = pctText;
+    }
   },
   buildZoneCards() {
     const grid = $("zone-grid");
@@ -3202,7 +4179,7 @@ const Game = {
   startZone(index, freshLives) {
     this.zoneIndex = index;
     this.zone = buildZone(ZONE_DEFS[index]);
-    AudioSys.zone = index; AudioSys.step = 0;
+    AudioSys.zone = index; AudioSys.setTrack(index);
     this.crystals = 0; this.crystalsCollected = 0; this.timer = 0; this.dropped = []; this.shake = 0;
     this.combo = 0; this.respawnX = 140; this.respawnY = TIER_Y[1]; this.deaths = 0;
     if (freshLives) this.lives = 3;
@@ -3329,6 +4306,8 @@ const Game = {
 /* Wire up buttons */
 function wireUI() {
   $("btn-play").addEventListener("click", () => { AudioSys.init(); Game.toZoneSelect(); });
+  /* First tap anywhere on the title starts the title theme. */
+  $("screen-title").addEventListener("pointerdown", () => AudioSys.init());
   $("btn-zones-back").addEventListener("click", () => Game.toTitle());
   $("btn-pause").addEventListener("click", () => { AudioSys.init(); Game.togglePause(); });
   $("btn-resume").addEventListener("click", () => Game.togglePause());
@@ -3385,7 +4364,7 @@ function resize() {
   const PIXEL_DIV = 3;
   canvas.width = Math.round(Game.view.w / PIXEL_DIV);
   canvas.height = Math.round(Game.view.h / PIXEL_DIV);
-  Game.view.scale = canvas.width / Game.view.w;
+  Game.view.scale = 1 / PIXEL_DIV;
   Game.view.offX = 0;
   Game.view.offY = 0;
 }
@@ -3396,6 +4375,7 @@ window.addEventListener("orientationchange", () => setTimeout(resize, 60));
 let lastTime = performance.now();
 let accumulator = 0;
 let frameCount = 0;
+let prevSnap = null;   /* player/camera state before the last physics step */
 const STEP = 1000 / 60;
 function loop(now) {
   requestAnimationFrame(loop);
@@ -3405,25 +4385,49 @@ function loop(now) {
   accumulator += elapsed;
   let steps = 0;
   while (accumulator >= STEP && steps < 5) {
+    prevSnap = { px: Player.x, py: Player.y, pa: Player.angle, cx: Camera.x, cy: Camera.y };
     Game.update();
+    if (Game.screen !== "playing") updateParticles();
     Input.endFrame();
     accumulator -= STEP;
     steps++;
   }
   if (steps === 5) accumulator = 0;
-  frameCount++;
+  frameCount += elapsed / STEP;              /* animation clock in 60fps units */
   if (Game.shake > 0 && Game.screen !== "playing") Game.shake *= 0.86;
-  updateParticles();
-  AudioSys.updateMusic(elapsed / 1000, Game.screen === "playing");
+  AudioSys.updateMusic(elapsed / 1000,
+    Game.screen === "playing" ? Game.zoneIndex :
+    (Game.screen === "title" || Game.screen === "zones" || Game.screen === "ending") ? "title" : null);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = "#06182b";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.setTransform(Game.view.scale, 0, 0, Game.view.scale, Game.view.offX, Game.view.offY);
   ctx.beginPath();
   ctx.rect(0, 0, Game.view.w, Game.view.h);
   ctx.clip();
-  render(ctx, Game.view, frameCount);
+  /* Render interpolation: physics runs at a fixed 60 steps/sec, but
+     on 90/120Hz screens drawing only the latest step judders at
+     speed. Blend between the previous and current step instead. */
+  const alpha = Math.max(0, Math.min(1, accumulator / STEP));
+  if (prevSnap && Game.screen === "playing" && alpha < 1 &&
+      Math.abs(Player.x - prevSnap.px) < 240 && Math.abs(Player.y - prevSnap.py) < 240) {
+    const keep = { px: Player.x, py: Player.y, pa: Player.angle, cx: Camera.x, cy: Camera.y };
+    let da = Player.angle - prevSnap.pa;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    Player.x = prevSnap.px + (keep.px - prevSnap.px) * alpha;
+    Player.y = prevSnap.py + (keep.py - prevSnap.py) * alpha;
+    Player.angle = prevSnap.pa + da * alpha;
+    Camera.x = prevSnap.cx + (keep.cx - prevSnap.cx) * alpha;
+    Camera.y = prevSnap.cy + (keep.cy - prevSnap.cy) * alpha;
+    render(ctx, Game.view, frameCount);
+    Player.x = keep.px; Player.y = keep.py; Player.angle = keep.pa;
+    Camera.x = keep.cx; Camera.y = keep.cy;
+  } else {
+    render(ctx, Game.view, frameCount);
+  }
 }
 
 /* Boot */
