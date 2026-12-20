@@ -813,62 +813,69 @@ const AudioSys = {
       this.voice("sawtooth", f, t, dur, vol * 0.42, { filter: "lowpass", fFrom: 620, fTo: 240, q: 2.6, fDur: 0.1 });
     }
   },
-  chordVoicing(chord) {
+  chordVoicing(chord, transpose) {
     const iv = this.CHORDS[chord[1]] || this.CHORDS.m7;
-    return iv.slice(1).map(i => chord[0] + 12 + i);
+    return iv.slice(1).map(i => chord[0] + 12 + i + (transpose || 0));
   },
-  chordHit(chord, t, dur, style, vol) {
-    const notes = this.chordVoicing(chord);
+  /* transpose shifts the whole voicing without touching the
+     progression: Ice Shelf passes -12, so its chords sound an
+     octave lower in close voicing, warm underneath the lead
+     instead of sparkling on top of it. A lowered voicing also
+     gets its top end rolled off harder (darker filters, quieter
+     upper harmonics, less bright room) in every style below. */
+  chordHit(chord, t, dur, style, vol, transpose) {
+    const notes = this.chordVoicing(chord, transpose);
+    const low = (transpose || 0) < 0;
     const spread = i => notes.length > 1 ? (i / (notes.length - 1) - 0.5) * 0.85 : 0;
     if (style === "brass") {
       notes.forEach((n, i) => {
         const f = this.mf(n);
-        this.voice("sawtooth", f, t, dur, vol, { detune: -5, glideFrom: f * 0.982, filter: "lowpass", fFrom: 600, fTo: 1450, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, verb: 0.5, pan: spread(i) * 0.6 });
-        this.voice("sawtooth", f, t, dur, vol * 0.75, { detune: 6, glideFrom: f * 0.982, filter: "lowpass", fFrom: 600, fTo: 1350, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, pan: spread(i) * 0.6 });
+        this.voice("sawtooth", f, t, dur, vol, { detune: -5, glideFrom: f * 0.982, filter: "lowpass", fFrom: low ? 420 : 600, fTo: low ? 880 : 1450, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, verb: low ? 0.35 : 0.5, pan: spread(i) * 0.6 });
+        this.voice("sawtooth", f, t, dur, vol * 0.75, { detune: 6, glideFrom: f * 0.982, filter: "lowpass", fFrom: low ? 420 : 600, fTo: low ? 820 : 1350, q: 1, attack: 0.02, sustain: 0.72, decay: 0.09, pan: spread(i) * 0.6 });
       });
     } else if (style === "rhodes") {
       notes.forEach((n, i) => {
         const f = this.mf(n);
-        this.voice("sine", f, t, dur, vol, { attack: 0.005, sustain: 0.42, decay: 0.22, verb: 0.55, pan: spread(i) });
-        this.voice("sine", f * 3.98, t, Math.min(dur, 0.22), vol * 0.13, { pan: spread(i) }); /* tine */
-        this.voice("triangle", f * 2, t, dur * 0.55, vol * 0.17, { pan: spread(i) });
+        this.voice("sine", f, t, dur, vol, { attack: 0.005, sustain: 0.42, decay: 0.22, verb: low ? 0.4 : 0.55, pan: spread(i) });
+        this.voice("sine", f * 3.98, t, Math.min(dur, 0.22), vol * (low ? 0.05 : 0.13), { pan: spread(i) }); /* tine */
+        this.voice("triangle", f * 2, t, dur * 0.55, vol * (low ? 0.10 : 0.17), { pan: spread(i) });
       });
     } else if (style === "piano") { /* house piano stab, voiced low and warm */
       notes.forEach((n, i) => {
         const f = this.mf(n);
-        this.voice("triangle", f, t, dur, vol * 1.12, { filter: "lowpass", fFrom: 1850, fTo: 720, sustain: 0.4, decay: 0.14, verb: 0.3, pan: spread(i), bus: this.duckBus });
-        this.voice("sine", f * 2, t, dur * 0.5, vol * 0.18, { pan: spread(i), bus: this.duckBus });
-        this.drumNoise(t, 0.015, vol * 0.12, "highpass", 3600);
+        this.voice("triangle", f, t, dur, vol * 1.12, { filter: "lowpass", fFrom: low ? 1250 : 1850, fTo: low ? 520 : 720, sustain: 0.4, decay: 0.14, verb: 0.3, pan: spread(i), bus: this.duckBus });
+        this.voice("sine", f * 2, t, dur * 0.5, vol * (low ? 0.10 : 0.18), { pan: spread(i), bus: this.duckBus });
+        this.drumNoise(t, 0.015, vol * (low ? 0.06 : 0.12), "highpass", low ? 2400 : 3600);
       });
     } else if (style === "organ") { /* Hammond drawbars under the funk */
       notes.forEach((n, i) => {
         const f = this.mf(n);
-        this.voice("sine", f, t, dur, vol, { attack: 0.03, sustain: 0.9, decay: 0.05, verb: 0.4, pan: spread(i) * 0.7 });
-        this.voice("sine", f * 2, t, dur, vol * 0.36, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
-        this.voice("sine", f * 3, t, dur, vol * 0.11, { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
+        this.voice("sine", f, t, dur, vol, { attack: 0.03, sustain: 0.9, decay: 0.05, verb: low ? 0.3 : 0.4, pan: spread(i) * 0.7 });
+        this.voice("sine", f * 2, t, dur, vol * (low ? 0.22 : 0.36), { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
+        this.voice("sine", f * 3, t, dur, vol * (low ? 0.05 : 0.11), { attack: 0.03, sustain: 0.9, decay: 0.05, pan: spread(i) * 0.7 });
       });
     } else if (style === "strings") { /* disco strings, low section voicing */
       notes.forEach((n, i) => {
         const f = this.mf(n);
         const atk = Math.min(0.16, dur * 0.35);
-        this.voice("sawtooth", f, t, dur, vol, { detune: -8, vibrato: 14, vibratoRate: 5.8, filter: "lowpass", fFrom: 1450, fTo: 920, attack: atk, sustain: 0.85, decay: 0.12, verb: 0.6, pan: spread(i), bus: this.duckBus });
-        this.voice("sawtooth", f, t, dur, vol * 0.85, { detune: 8, vibrato: 14, vibratoRate: 6.1, filter: "lowpass", fFrom: 1450, fTo: 920, attack: atk, sustain: 0.85, decay: 0.12, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol, { detune: -8, vibrato: low ? 10 : 14, vibratoRate: 5.8, filter: "lowpass", fFrom: low ? 820 : 1450, fTo: low ? 540 : 920, attack: atk, sustain: 0.85, decay: 0.12, verb: low ? 0.35 : 0.6, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol * 0.85, { detune: 8, vibrato: low ? 10 : 14, vibratoRate: 6.1, filter: "lowpass", fFrom: low ? 820 : 1450, fTo: low ? 540 : 920, attack: atk, sustain: 0.85, decay: 0.12, pan: spread(i), bus: this.duckBus });
       });
     } else if (style === "pad") { /* warm house pad, pumps with the kick */
       notes.forEach((n, i) => {
         const f = this.mf(n);
-        this.voice("sawtooth", f, t, dur, vol, { detune: -9, filter: "lowpass", fFrom: 1020, fTo: 610, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, verb: 0.65, pan: spread(i), bus: this.duckBus });
-        this.voice("sawtooth", f, t, dur, vol, { detune: 9, filter: "lowpass", fFrom: 1020, fTo: 610, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
-        this.voice("sine", f * 2, t, dur, vol * 0.18, { attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol, { detune: -9, filter: "lowpass", fFrom: low ? 760 : 1020, fTo: low ? 460 : 610, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, verb: low ? 0.45 : 0.65, pan: spread(i), bus: this.duckBus });
+        this.voice("sawtooth", f, t, dur, vol, { detune: 9, filter: "lowpass", fFrom: low ? 760 : 1020, fTo: low ? 460 : 610, attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
+        this.voice("sine", f * 2, t, dur, vol * (low ? 0.10 : 0.18), { attack: Math.min(0.32, dur * 0.3), sustain: 0.88, decay: 0.15, pan: spread(i), bus: this.duckBus });
       });
     } else { /* chick: muted rhythm-guitar chop, pick noise and all.
        Three strings, one voice each — it plays 16ths, so it stays lean. */
       notes.slice(0, 3).forEach((n, i) => {
         const f = this.mf(n);
         this.voice("sawtooth", f, t + i * 0.004, 0.075, vol * 1.35,
-          { detune: (i - 1) * 5, filter: "bandpass", fFrom: 980, fTo: 540, q: 1.15, fDur: 0.06 });
+          { detune: (i - 1) * 5, filter: "bandpass", fFrom: low ? 600 : 980, fTo: low ? 360 : 540, q: low ? 1.0 : 1.15, fDur: 0.06 });
       });
-      this.drumNoise(t, 0.018, vol * 0.35, "highpass", 3400);
+      this.drumNoise(t, 0.018, vol * (low ? 0.18 : 0.35), "highpass", low ? 2100 : 3400);
     }
   },
   /* Lead voices with phrasing: notes glide into each other when
@@ -1014,15 +1021,20 @@ const AudioSys = {
         this.chordHit(chord, t, spb * 2.2, "brass", 0.052);
     } else if (genre === "disco") {
       /* Strings carry the harmony: sustained lines in the verse,
-         rhythmic string figures in the chorus. */
-      if (!chorus && s === 0) this.chordHit(chord, t, spb * 15.5, "strings", 0.027);
+         rhythmic string figures in the chorus. Every chord part
+         on this track — strings, guitar chops, Rhodes, brass —
+         is voiced an octave down (-12) with its top end rolled
+         off and level trimmed a touch, so the harmony sits warm
+         under the lead instead of up at its pitch. Same
+         progression, tempo, bassline, drums and lead. */
+      if (!chorus && s === 0) this.chordHit(chord, t, spb * 15.5, "strings", 0.024, -12);
       if (chorus && has([0, 3, 6, 10, 12, 14]))
-        this.chordHit(chord, t, spb * (s === 0 ? 3.4 : 1.9), "strings", 0.033);
+        this.chordHit(chord, t, spb * (s === 0 ? 3.4 : 1.9), "strings", 0.029, -12);
       /* Rhythm guitar chops between the string lines */
-      if (full && has([2, 5, 8, 11, 14])) this.chordHit(chord, t, 0.07, "chick", 0.026 * human);
-      if (!chorus && has([7, 10])) this.chordHit(chord, t, spb * 3.5, "rhodes", 0.05);
-      if (chorus && has([6, 14])) this.chordHit(chord, t, spb * 2, "brass", 0.042);
-      if (turn && s === 0) this.chordHit(chord, t, spb * 3, "brass", 0.05);
+      if (full && has([2, 5, 8, 11, 14])) this.chordHit(chord, t, 0.07, "chick", 0.026 * human, -12);
+      if (!chorus && has([7, 10])) this.chordHit(chord, t, spb * 3.5, "rhodes", 0.044, -12);
+      if (chorus && has([6, 14])) this.chordHit(chord, t, spb * 2, "brass", 0.038, -12);
+      if (turn && s === 0) this.chordHit(chord, t, spb * 3, "brass", 0.045, -12);
     } else if (genre === "latin") {
       /* Piano montuno all the way through; Rhodes pads the intro */
       const montuno = intro ? [0, 6, 10] : [0, 3, 6, 10, 12, 14];
@@ -1068,7 +1080,7 @@ const AudioSys = {
       }
       /* Brass / Rhodes answers in the gaps at phrase ends */
       if ((chorus || bar >= 10) && (phraseStep === 30 || phraseStep === 62) && genre !== "latin" && genre !== "house")
-        this.chordHit(chord, t, spb * 2, "brass", 0.056);
+        this.chordHit(chord, t, spb * 2, "brass", genre === "disco" ? 0.05 : 0.056, genre === "disco" ? -12 : 0);
       if (genre === "latin" && chorus && phraseStep === 46)
         this.chordHit(chord, t, spb * 3, "rhodes", 0.085);
     }
